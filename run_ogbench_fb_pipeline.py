@@ -23,10 +23,10 @@ import matplotlib.pyplot as plt
 from matplotlib.colors import ListedColormap
 from matplotlib.patches import Patch
 from matplotlib.patheffects import withStroke
-from matplotlib.ticker import PercentFormatter
 
 from choose_bottlenecks import add_peak_threshold_arguments, find_local_maxima
 from dab_first_hitting import compute_density_terms, evaluate_first_hitting, nanmean_no_warning
+from evaluate_ogbench_options import add_option_arguments, evaluate_options
 from fb_navigation.agents.forward_backward_jax import FBLearner, RadialBasisFunction2D
 
 
@@ -156,12 +156,15 @@ def arguments(argv=None):
     parser.add_argument("--k", type=int, default=5,
                         help="Local maximum neighborhood radius in grid cells")
     add_peak_threshold_arguments(parser)
+    add_option_arguments(parser)
     args = parser.parse_args(expand_json_configs(parser, sys.argv[1:] if argv is None else argv))
     args.dataset_dir = args.dataset_dir.expanduser()
     if args.dataset in ANTMAZE_DATASETS and args.rbf_grid:
         parser.error("AntMaze uses full-state observations and requires --rbf-grid=0")
     if args.dataset in POINTMAZE_DATASETS and args.checkpoint and args.dataset_path:
         parser.error("--dataset-path and --checkpoint are mutually exclusive for PointMaze")
+    if args.option_starts < 0 or args.option_step_limit < 1 or not 0 <= args.option_epsilon <= 1:
+        parser.error("Option starts must be nonnegative, step limit positive, and epsilon in [0, 1]")
     if min(args.updates, args.target_update_interval, args.batch_size, args.embed_dim, args.hidden_dim,
            args.pairs, args.ant_states_per_cell, args.dab_batch_size, args.dab_proposal_sets, args.k) < 1:
         parser.error("Update, batch, network dimension, pair, proposal set, and neighborhood counts must be positive")
@@ -303,41 +306,28 @@ def train(args, dataset, action_limit, origin, scale, bounds, metadata):
 
 def plot_bottlenecks(path, dataset, k, min_coverage, x, y, free, dab, coverage, peaks):
     wall_color, masked_color = "#28313b", "#d6e2ec"
-    fig, (score_ax, coverage_ax) = plt.subplots(
-        1, 2, figsize=(12, 5.7), sharex=True, sharey=True, layout="constrained",
-    )
-    for ax in (score_ax, coverage_ax):
-        ax.set(aspect="equal", xlabel="OGBench x")
-        ax.pcolormesh(x, y, free, cmap=ListedColormap([wall_color, masked_color]),
-                      shading="nearest", vmin=0, vmax=1)
-    score_ax.set(ylabel="OGBench y", title=f"DAB and ranked peaks (k={k})")
-    coverage_ax.set_title("Stable start–goal pairs")
+    fig, ax = plt.subplots(figsize=(7, 6), layout="constrained")
+    ax.set(aspect="equal", xlabel="OGBench x", ylabel="OGBench y",
+           title=f"{dataset}\nDAB and ranked peaks (k={k})")
+    ax.pcolormesh(x, y, free, cmap=ListedColormap([wall_color, masked_color]),
+                  shading="nearest", vmin=0, vmax=1)
 
     visible = free & (coverage >= min_coverage)
-    score = score_ax.pcolormesh(x, y, np.where(visible, dab, np.nan), cmap="viridis",
-                                shading="nearest", vmin=0, vmax=1)
-    stable = coverage_ax.pcolormesh(x, y, np.where(free, coverage, np.nan), cmap="cividis",
-                                   shading="nearest", vmin=0, vmax=1)
-    fig.colorbar(score, ax=score_ax, label="Mean clipped first-hit estimate", shrink=0.83)
-    fig.colorbar(stable, ax=coverage_ax, label="Fraction of pairs", shrink=0.83,
-                 format=PercentFormatter(xmax=1))
-    masked_label = (
-        f"Unsampled floor or coverage below {min_coverage:.0%}" if dataset in ANTMAZE_DATASETS
-        else f"Floor with no DAB shown (coverage < {min_coverage:.0%})"
-    )
-    score_ax.legend(handles=[
-        Patch(color=wall_color, label="Wall or clearance"),
-        Patch(color=masked_color, label=masked_label),
-    ], loc="upper center", bbox_to_anchor=(0.5, -0.14), ncols=1, frameon=False)
+    score = ax.pcolormesh(x, y, np.where(visible, dab, np.nan), cmap="viridis", shading="nearest")
+    fig.colorbar(score, ax=ax, label="Mean clipped first-hit estimate")
+    if np.any(free & (~visible | ~np.isfinite(dab))):
+        ax.legend(handles=[
+            Patch(color=wall_color, label="Wall or clearance"),
+            Patch(color=masked_color, label="Floor without a displayed score"),
+        ], loc="upper center", bbox_to_anchor=(0.5, -0.12), ncols=2, frameon=False)
 
     for rank, (row, col) in enumerate(peaks, start=1):
         px, py = x[row, col], y[row, col]
-        score_ax.scatter(px, py, s=42, facecolors="none", edgecolors="white", linewidths=2.2, zorder=3)
-        score_ax.scatter(px, py, s=42, facecolors="none", edgecolors="#c11f39", linewidths=1.0, zorder=4)
-        score_ax.annotate(str(rank), (px, py), xytext=(5, 5), textcoords="offset points",
-                          fontsize=9, fontweight="bold", zorder=5,
-                          path_effects=[withStroke(linewidth=3, foreground="white")])
-    fig.suptitle(dataset)
+        ax.scatter(px, py, s=42, facecolors="none", edgecolors="white", linewidths=2.2, zorder=3)
+        ax.scatter(px, py, s=42, facecolors="none", edgecolors="#c11f39", linewidths=1.0, zorder=4)
+        ax.annotate(str(rank), (px, py), xytext=(5, 5), textcoords="offset points",
+                    fontsize=9, fontweight="bold", zorder=5,
+                    path_effects=[withStroke(linewidth=3, foreground="white")])
     fig.savefig(path, dpi=180)
     plt.close(fig)
 
@@ -514,7 +504,15 @@ def main():
     }
     (args.output_dir / "config.json").write_text(json.dumps(settings, indent=2), encoding="utf-8")
     with jax.default_device(learner.device):
-        analyze(args, learner, x, y, free, origin, scale, dataset["observations"] if antmaze else None)
+        observations = dataset["observations"] if antmaze else None
+        analyze(args, learner, x, y, free, origin, scale, observations)
+        if args.option_starts:
+            def normalize(states):
+                if antmaze:
+                    return normalize_ant_observations(states, learner.environment_config)
+                return ((states - origin) / scale).astype(np.float32)
+
+            evaluate_options(args, learner, observations, normalize)
     print(f"Saved results in {args.output_dir.resolve()}", flush=True)
 
 
