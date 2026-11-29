@@ -1,4 +1,10 @@
-"""Train continuous-action FB on offline OGBench PointMaze or AntMaze and find DAB peaks.
+"""Train continuous-action FB on OGBench PointMaze or AntMaze and evaluate DAB options.
+
+After finding DAB peaks, the pipeline evaluates epsilon-greedy and Boltzmann
+options in MuJoCo from the same starts. It saves per-peak success rates and
+first-hit steps in option_success_k<K>.{csv,npz} for epsilon-greedy and
+option_success_k<K>_boltzmann.{csv,npz} for Boltzmann. Select one policy with
+--option-policy or set --option-starts=0 to skip rollouts.
 
 Install ogbench alongside the project requirements. Run from the project root:
     python run_ogbench_fb_pipeline.py "@experiments/ogbench/medium_navigate.json"
@@ -63,7 +69,9 @@ def expand_json_configs(parser, argv):
         if not isinstance(config, dict):
             parser.error(f"{path} must contain a JSON object")
         for key, value in config.items():
-            if value is None and key in ("dataset_path", "checkpoint", "peak_tolerance", "peak_margin"):
+            if value is None and key in (
+                "dataset_path", "checkpoint", "peak_tolerance", "peak_margin", "option_temperature",
+            ):
                 continue
             if type(value) not in (str, int, float):
                 parser.error(f"{path}: {key} must be a string or number")
@@ -156,7 +164,7 @@ def arguments(argv=None):
     parser.add_argument("--k", type=int, default=5,
                         help="Local maximum neighborhood radius in grid cells")
     add_peak_threshold_arguments(parser)
-    add_option_arguments(parser)
+    add_option_arguments(parser.add_argument_group("DAB option evaluation"))
     args = parser.parse_args(expand_json_configs(parser, sys.argv[1:] if argv is None else argv))
     args.dataset_dir = args.dataset_dir.expanduser()
     if args.dataset in ANTMAZE_DATASETS and args.rbf_grid:

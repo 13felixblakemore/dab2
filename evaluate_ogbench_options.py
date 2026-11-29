@@ -11,12 +11,12 @@ from evaluate_options import add_option_policy_arguments, option_policy_settings
 
 def add_option_arguments(parser):
     parser.add_argument("--option-starts", type=int, default=256,
-                        help="Maximum number of saved DAB starts for option evaluation (0 skips it)")
+                        help="Maximum shared DAB starts per option (default: 256, 0 skips evaluation)")
     parser.add_argument("--option-step-limit", type=int, default=500,
                         help="Simulator steps allowed per option rollout")
     parser.add_argument("--option-epsilon", type=float, default=0.02,
                         help="Uniform random action probability for epsilon-greedy options")
-    add_option_policy_arguments(parser)
+    add_option_policy_arguments(parser, include_both=True)
 
 
 def option_targets(archive, observations, start_count):
@@ -109,9 +109,9 @@ def rollout_options(args, learner, starts, goals, goal_states, normalize, policy
                 for trial in active:
                     maze.data = trials[trial]
                     _, _, _, _, info = maze.step(actions[trial])
-                    # A teleport can change the state after OGBench builds its step observation.
+                    # OGBench reports success and observation before any teleport.
                     states[trial] = maze.get_ob()
-                    if info["success"]:
+                    if info["success"] or maze.compute_success():
                         hit_steps[index, trial] = step
             print(f"Evaluated option {index + 1}/{len(goals)}", flush=True)
         return outside, hit_steps, tolerance
@@ -124,7 +124,16 @@ def rollout_options(args, learner, starts, goals, goal_states, normalize, policy
 def evaluate_options(args, learner, observations, normalize):
     with np.load(args.output_dir / "first_hitting_results.npz") as archive:
         starts, goals, goal_states, scores = option_targets(archive, observations, args.option_starts)
-    policy, temperature = option_policy_settings(args, learner)
+    requested_policy = getattr(args, "option_policy", "epsilon-greedy")
+    policies = ("epsilon-greedy", "boltzmann") if requested_policy == "both" else (requested_policy,)
+    for policy in policies:
+        _, temperature = option_policy_settings(args, learner, policy=policy)
+        suffix = "_boltzmann" if requested_policy == "both" and policy == "boltzmann" else ""
+        path = args.output_dir / f"option_success_k{args.k}{suffix}"
+        evaluate_policy(args, learner, starts, goals, goal_states, scores, normalize, policy, temperature, path)
+
+
+def evaluate_policy(args, learner, starts, goals, goal_states, scores, normalize, policy, temperature, path):
     print(f"Evaluating {len(goals)} options from up to {len(starts)} shared starts ({policy})", flush=True)
     outside, hit_steps, tolerance = rollout_options(
         args, learner, starts, goals, goal_states, normalize, policy, temperature,
@@ -133,7 +142,6 @@ def evaluate_options(args, learner, observations, normalize):
     eligible = outside.sum(axis=1)
     passed = successes.sum(axis=1)
     rates = np.divide(passed, eligible, out=np.full(len(goals), np.nan), where=eligible > 0)
-    path = args.output_dir / f"option_success_k{args.k}"
     with path.with_suffix(".csv").open("w", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow(("option", "x", "y", "dab", "starts_outside_goal", "successes", "success_rate"))

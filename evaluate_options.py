@@ -11,21 +11,24 @@ from fb_navigation.environments.adjustable_four_rooms import AdjustableFourRooms
 from fb_navigation.environments.continuous_four_rooms_jax import ContinuousWorld, Point, _move
 
 
-def add_option_policy_arguments(parser):
+def add_option_policy_arguments(parser, *, include_both=False):
     def positive_temperature(value):
         value = float(value)
         if not np.isfinite(value) or value <= 0:
             raise argparse.ArgumentTypeError("temperature must be finite and positive")
         return value
 
-    parser.add_argument("--option-policy", choices=("epsilon-greedy", "boltzmann"),
-                        default="epsilon-greedy", help="Policy for option rollouts")
+    policies = ("epsilon-greedy", "boltzmann")
+    parser.add_argument("--option-policy", choices=(*policies, "both") if include_both else policies,
+                        default="both" if include_both else "epsilon-greedy",
+                        help="Policy for option rollouts (default: %(default)s)")
     parser.add_argument("--option-temperature", type=positive_temperature,
                         help="Boltzmann temperature (defaults to the checkpoint temperature)")
 
 
-def option_policy_settings(args, learner):
-    policy = getattr(args, "option_policy", "epsilon-greedy")
+def option_policy_settings(args, learner, *, policy=None):
+    if policy is None:
+        policy = getattr(args, "option_policy", "epsilon-greedy")
     if policy == "boltzmann":
         temperature = getattr(args, "option_temperature", None)
         return policy, learner.temperature if temperature is None else temperature
