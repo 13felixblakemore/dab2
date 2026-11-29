@@ -1,0 +1,16 @@
+checkpoint,policy,option,x,y,goal_region,starts_outside_goal,successes,success_rate
+rerun,epsilon-greedy,1,10.719999999999999,14.56,original_circle,256,0,0.0
+rerun,epsilon-greedy,1,10.719999999999999,14.56,square_2x2,251,0,0.0
+rerun,epsilon-greedy,1,10.719999999999999,14.56,square_4x4,243,1,0.00411522633744856
+rerun,epsilon-greedy,2,13.12,7.84,original_circle,253,6,0.023715415019762844
+rerun,epsilon-greedy,2,13.12,7.84,square_2x2,250,4,0.016
+rerun,epsilon-greedy,2,13.12,7.84,square_4x4,243,41,0.16872427983539096
+rerun,epsilon-greedy,3,14.56,11.2,original_circle,252,62,0.24603174603174602
+rerun,epsilon-greedy,3,14.56,11.2,square_2x2,250,62,0.248
+rerun,epsilon-greedy,3,14.56,11.2,square_4x4,245,103,0.4204081632653061
+rerun,epsilon-greedy,4,15.040000000000001,4.48,original_circle,254,35,0.1377952755905512
+rerun,epsilon-greedy,4,15.040000000000001,4.48,square_2x2,252,34,0.1349206349206349
+rerun,epsilon-greedy,4,15.040000000000001,4.48,square_4x4,244,31,0.12704918032786885
+rerun,epsilon-greedy,5,4.959999999999999,4.959999999999999,original_circle,255,5,0.0196078431372549
+rerun,epsilon-greedy,5,4.959999999999999,4.959999999999999,square_2x2,253,4,0.015810276679841896
+rerun,epsilon-greedy,5,4.959999999999999,4.959999999999999,square_4x4,244,86,0.3524590163934426
