@@ -347,6 +347,30 @@ def sample_pairs(rng, size, pairs):
     return starts, goals
 
 
+def plot_successor_measures(path, x, y, free, measures, starts, goals, cells):
+    """Plot the learned successor density from a start under each goal policy."""
+    fig, axes = plt.subplots(2, 4, figsize=(15, 8), layout="constrained")
+    fig.suptitle("Learned successor measures")
+    for ax, measure, start, goal in zip(axes.flat, measures, starts, goals):
+        # AntMaze can have several sampled full states at the same xy cell.
+        finite = np.isfinite(measure)
+        counts = np.bincount(cells[finite], minlength=free.size)
+        sums = np.bincount(cells[finite], weights=measure[finite], minlength=free.size)
+        grid = np.divide(sums, counts, out=np.full(free.size, np.nan), where=counts > 0)
+        ax.pcolormesh(x, y, free, cmap=ListedColormap(["#28313b", "#d6e2ec"]),
+                      shading="nearest", vmin=0, vmax=1)
+        image = ax.pcolormesh(x, y, grid.reshape(free.shape), cmap="viridis", shading="nearest")
+        fig.colorbar(image, ax=ax, shrink=0.72)
+        ax.scatter(*start, s=36, color="white", edgecolors="black", zorder=3)
+        ax.scatter(*goal, s=85, marker="*", color="#f04b41", edgecolors="white", zorder=4)
+        ax.set(aspect="equal", xlabel="OGBench x", ylabel="OGBench y")
+    for ax in list(axes.flat)[len(measures):]:
+        ax.set_visible(False)
+    fig.supxlabel("White circle = start    Red star = goal    Color = learned successor density")
+    fig.savefig(path, dpi=180)
+    plt.close(fig)
+
+
 def sample_ant_states(observations, x, y, free, rng, per_cell, pairs):
     # Keep only replay positions that fall inside a free projection cell.
     dx, dy = x[0, 1] - x[0, 0], y[1, 0] - y[0, 0]
@@ -448,6 +472,10 @@ def analyze(args, learner, x, y, free, origin, scale, observations=None):
                              coverage[index], plausible_coverage[index]))
     plot_bottlenecks(output / f"bottlenecks_k{args.k}.png", args.dataset, args.k, args.min_coverage,
                      x, y, free, dab, coverage, peaks)
+    examples = np.linspace(0, len(starts) - 1, min(8, len(starts)), dtype=int)
+    cells = np.flatnonzero(free) if observations is None else sampling["candidate_cells"]
+    plot_successor_measures(output / "successor_measure_examples.png", x, y, free,
+                            densities[0][examples], xy[starts[examples]], xy[goals[examples]], cells)
     print(f"Found {len(peaks)} peaks at k={args.k}. Mean stable pair coverage: {np.nanmean(coverage[free]):.1%}",
           flush=True)
 
