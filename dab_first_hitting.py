@@ -105,12 +105,20 @@ def compute_density_terms(learner, states, b_states, u, v, z, policy, temperatur
     """
     count_states, latent_dim = b_states.shape
     continuous = getattr(learner, "continuous", False)
-    if continuous:
+    use_actor = getattr(learner, "use_actor", False)
+    if use_actor:
+        params = learner.state["params"]["f"]
+        actor_target = learner.state["actor"]["target"]
+    elif continuous:
         params = learner.state["params"]["f"]
         policy_params = learner.state["target"]["f"] if policy == "softmax" else params
         proposal_key = jax.device_put(jax.random.PRNGKey(seed), learner.device)
 
     def chosen_forward(obs, tasks):
+        if use_actor:
+            features = learner.featuriser.transform(obs)
+            actions = learner.actor_actions(actor_target, features, tasks)
+            return learner.forward_network.apply(params, features, tasks, actions)
         if continuous:
             features = learner.featuriser.transform(obs)
             return learner.continuous_policy_embedding(

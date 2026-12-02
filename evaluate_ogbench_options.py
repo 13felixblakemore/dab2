@@ -39,6 +39,15 @@ def option_targets(archive, observations, start_count):
 
 
 def make_policy(learner, proposal_sets, seed, policy, temperature, epsilon):
+    if getattr(learner, "use_actor", False):
+        actor_target = learner.state["actor"]["target"]
+
+        @jax.jit
+        def actor_action(observations, task, key):
+            return learner.actor_actions(actor_target, learner.featuriser.transform(observations), task)
+
+        return actor_action
+
     keys = jax.random.split(jax.random.PRNGKey(seed), proposal_sets)
     proposals = jax.vmap(learner.action_candidates)(keys)
     params = learner.state["target"]["f"]
@@ -124,7 +133,8 @@ def rollout_options(args, learner, starts, goals, goal_states, normalize, policy
 def evaluate_options(args, learner, observations, normalize):
     with np.load(args.output_dir / "first_hitting_results.npz") as archive:
         starts, goals, goal_states, scores = option_targets(archive, observations, args.option_starts)
-    requested_policy = getattr(args, "option_policy", "epsilon-greedy")
+    requested_policy = ("actor" if getattr(learner, "use_actor", False)
+                        else getattr(args, "option_policy", "epsilon-greedy"))
     policies = ("epsilon-greedy", "boltzmann") if requested_policy == "both" else (requested_policy,)
     for policy in policies:
         _, temperature = option_policy_settings(args, learner, policy=policy)

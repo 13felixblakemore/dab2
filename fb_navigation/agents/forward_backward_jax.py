@@ -170,19 +170,20 @@ def _init_mlp(key, sizes):
     } for i, (din, dout) in enumerate(zip(sizes[:-1], sizes[1:])))
 
 
-def _mlp(params, x):
+def _mlp(params, x, activation):
     for layer in params[:-1]:
-        x = jax.nn.relu(jnp.matmul(x, layer["weight"], precision=jax.lax.Precision.HIGHEST) + layer["bias"])
+        x = activation(jnp.matmul(x, layer["weight"], precision=jax.lax.Precision.HIGHEST) + layer["bias"])
     return jnp.matmul(x, params[-1]["weight"], precision=jax.lax.Precision.HIGHEST) + params[-1]["bias"]
 
 
 class BackwardNet:
-    def __init__(self, obs_dim, embed_dim, hidden_dim, num_layers, key=None):
+    def __init__(self, obs_dim, embed_dim, hidden_dim, num_layers, key=None, *, activation=jax.nn.relu):
+        self.activation = activation
         self.params = _init_mlp(jax.random.PRNGKey(0) if key is None else key,
                                 [obs_dim] + [hidden_dim] * (num_layers + 1) + [embed_dim])
 
     def apply(self, params, x):
-        return _mlp(params, x)
+        return _mlp(params, x, self.activation)
 
     def __call__(self, x):
         return self.apply(self.params, x)
@@ -191,15 +192,17 @@ class BackwardNet:
 
 
 class ForwardNet:
-    def __init__(self, obs_dim, n_actions, embed_dim, hidden_dim, num_layers, key=None):
+    def __init__(self, obs_dim, n_actions, embed_dim, hidden_dim, num_layers, key=None, *, activation=jax.nn.relu):
         self.embed_dim, self.n_actions = embed_dim, n_actions
+        self.activation = activation
         self.params = _init_mlp(jax.random.PRNGKey(0) if key is None else key,
                                 [obs_dim + embed_dim] + [hidden_dim] * (num_layers + 1)
                                 + [embed_dim * n_actions])
 
     def apply(self, params, obs, w):
         w = w / jnp.sqrt(1 + jnp.sum(w**2, axis=-1, keepdims=True) / self.embed_dim)
-        return _mlp(params, jnp.concatenate((obs, w), axis=1)).reshape(-1, self.embed_dim, self.n_actions)
+        features = jnp.concatenate((obs, w), axis=1)
+        return _mlp(params, features, self.activation).reshape(-1, self.embed_dim, self.n_actions)
 
     def __call__(self, obs, w):
         return self.apply(self.params, obs, w)
@@ -208,16 +211,19 @@ class ForwardNet:
 
 
 class ContinuousForwardNet:
-    def __init__(self, obs_dim, embed_dim, hidden_dim, num_layers, action_limit, key, action_dim=2):
+    def __init__(self, obs_dim, embed_dim, hidden_dim, num_layers, action_limit, key, action_dim=2,
+                 *, activation=jax.nn.relu):
         self.embed_dim = embed_dim
         self.action_limit = action_limit
         self.action_dim = action_dim
+        self.activation = activation
         self.params = _init_mlp(key, [obs_dim + embed_dim + action_dim]
                                 + [hidden_dim] * (num_layers + 1) + [embed_dim])
 
     def apply(self, params, obs, w, action):
         w = w / jnp.sqrt(1 + jnp.sum(w**2, axis=-1, keepdims=True) / self.embed_dim)
-        return _mlp(params, jnp.concatenate((obs, w, action / self.action_limit), axis=-1))
+        features = jnp.concatenate((obs, w, action / self.action_limit), axis=-1)
+        return _mlp(params, features, self.activation)
 
     def apply_candidates(self, params, obs, w, actions):
         # Compute the state/task part of the first layer once per observation.
@@ -227,8 +233,8 @@ class ContinuousForwardNet:
                                 precision=jax.lax.Precision.HIGHEST)
         movement = jnp.matmul(actions / self.action_limit, first["weight"][-self.action_dim:],
                               precision=jax.lax.Precision.HIGHEST)
-        hidden = jax.nn.relu(state_task[:, None, :] + movement[None, :, :] + first["bias"])
-        return jnp.swapaxes(_mlp(params[1:], hidden), -1, -2)
+        hidden = self.activation(state_task[:, None, :] + movement[None, :, :] + first["bias"])
+        return jnp.swapaxes(_mlp(params[1:], hidden, self.activation), -1, -2)
 
 
 def _cauchy_ball(key, n, embed_dim, eps=1e-10, scale=0.5):
@@ -266,10 +272,40 @@ class FBLearner:
                  b_regularization="orthonormal", goal_norm="l2",
                  action_space="discrete", action_limit=0.05, continuous_action_samples=32,
                  *, adam_beta1=0.9, adam_beta2=0.999, adam_eps=1e-8, cauchy_scale=0.5,
-                 action_dim=2, continuous_action_box=False):
+                 action_dim=2, continuous_action_box=False, activation="relu",
+                 lr_schedule="constant", lr_warmup_steps=0, lr_end_factor=0.1,
+                 lr_schedule_steps=None, continuous_policy="sampled", actor_hidden_dim=256,
+                 actor_num_layers=2, actor_learning_rate=None, actor_bc_coef=1.0):
         if action_space not in ("discrete", "continuous"):
             raise ValueError("action_space must be 'discrete' or 'continuous'")
+        activations = {"relu": jax.nn.relu, "gelu": jax.nn.gelu}
+        if activation not in activations:
+            raise ValueError("activation must be 'relu' or 'gelu'")
+        hidden_activation = activations[activation]
+        if lr_schedule not in ("constant", "cosine"):
+            raise ValueError("lr_schedule must be 'constant' or 'cosine'")
+        if type(lr_warmup_steps) is not int or lr_warmup_steps < 0:
+            raise ValueError("lr_warmup_steps must be a nonnegative integer")
+        if not 0 <= lr_end_factor <= 1:
+            raise ValueError("lr_end_factor must be in [0, 1]")
+        if lr_schedule == "cosine" and (
+            type(lr_schedule_steps) is not int or lr_schedule_steps <= lr_warmup_steps
+        ):
+            raise ValueError("Cosine decay requires lr_schedule_steps greater than lr_warmup_steps")
         self.continuous = action_space == "continuous"
+        if continuous_policy not in ("sampled", "actor"):
+            raise ValueError("continuous_policy must be 'sampled' or 'actor'")
+        self.use_actor = continuous_policy == "actor"
+        if self.use_actor and not (self.continuous and continuous_action_box):
+            raise ValueError("The learned actor requires continuous Box actions")
+        if type(actor_hidden_dim) is not int or actor_hidden_dim < 1:
+            raise ValueError("actor_hidden_dim must be a positive integer")
+        if type(actor_num_layers) is not int or actor_num_layers < 1:
+            raise ValueError("actor_num_layers must be a positive integer")
+        if actor_learning_rate is not None and (not np.isfinite(actor_learning_rate) or actor_learning_rate <= 0):
+            raise ValueError("actor_learning_rate must be finite and positive")
+        if not np.isfinite(actor_bc_coef) or actor_bc_coef < 0:
+            raise ValueError("actor_bc_coef must be finite and nonnegative")
         self.action_dim = action_dim
         self.continuous_action_box = continuous_action_box
         self.action_limit = action_limit
@@ -306,6 +342,13 @@ class FBLearner:
         self.temperature, self.polyak_coef = temperature, polyak_coef
         self.max_grad_norm, self.zero_z_p = max_grad_norm, zero_z_p
         self.learning_rate = learning_rate
+        self.lr_schedule = lr_schedule
+        self.lr_warmup_steps = lr_warmup_steps
+        self.lr_end_factor = lr_end_factor
+        self.lr_schedule_steps = lr_schedule_steps
+        self.actor_learning_rate = learning_rate if actor_learning_rate is None else actor_learning_rate
+        self.actor_bc_coef = actor_bc_coef
+        self._hidden_activation = hidden_activation
         self.adam_beta1, self.adam_beta2, self.adam_eps = adam_beta1, adam_beta2, adam_eps
         self.cauchy_scale = cauchy_scale
         self.config = dict(obs_dim=obs_dim, n_actions=n_actions, embed_dim=embed_dim,
@@ -317,7 +360,9 @@ class FBLearner:
                            goal_terminated=self.goal_terminated, goal_threshold=self.goal_threshold,
                            b_regularization=b_regularization, goal_norm=goal_norm,
                            adam_beta1=adam_beta1, adam_beta2=adam_beta2, adam_eps=adam_eps,
-                           cauchy_scale=cauchy_scale)
+                           cauchy_scale=cauchy_scale, activation=activation,
+                           lr_schedule=lr_schedule, lr_warmup_steps=lr_warmup_steps,
+                           lr_end_factor=lr_end_factor, lr_schedule_steps=lr_schedule_steps)
         if self.continuous:
             self.config.update(action_space=action_space, action_limit=action_limit,
                                continuous_action_samples=continuous_action_samples)
@@ -325,6 +370,10 @@ class FBLearner:
                 self.config["action_dim"] = action_dim
             if continuous_action_box:
                 self.config["continuous_action_box"] = True
+            self.config["continuous_policy"] = continuous_policy
+            if self.use_actor:
+                self.config.update(actor_hidden_dim=actor_hidden_dim, actor_num_layers=actor_num_layers,
+                                   actor_learning_rate=actor_learning_rate, actor_bc_coef=actor_bc_coef)
         self._python_rng = random.Random(seed)
         if isinstance(featuriser, RadialBasisFunction2D):
             featuriser = RadialBasisFunction2D(featuriser.x_bounds, featuriser.y_bounds,
@@ -335,18 +384,34 @@ class FBLearner:
             key, fkey, bkey = jax.random.split(jax.random.PRNGKey(seed), 3)
             if self.continuous:
                 self.forward_network = ContinuousForwardNet(
-                    self.feature_size, embed_dim, hidden_dim, num_layers, action_limit, fkey, action_dim)
+                    self.feature_size, embed_dim, hidden_dim, num_layers, action_limit, fkey, action_dim,
+                    activation=hidden_activation)
                 self.forward_target_network = ContinuousForwardNet(
-                    self.feature_size, embed_dim, hidden_dim, num_layers, action_limit, fkey, action_dim)
+                    self.feature_size, embed_dim, hidden_dim, num_layers, action_limit, fkey, action_dim,
+                    activation=hidden_activation)
             else:
-                self.forward_network = ForwardNet(self.feature_size, n_actions, embed_dim, hidden_dim, num_layers, fkey)
-                self.forward_target_network = ForwardNet(self.feature_size, n_actions, embed_dim, hidden_dim, num_layers, fkey)
-            self.backward_network = BackwardNet(self.feature_size, embed_dim, hidden_dim, num_layers, bkey)
-            self.backward_target_network = BackwardNet(self.feature_size, embed_dim, hidden_dim, num_layers, bkey)
+                self.forward_network = ForwardNet(
+                    self.feature_size, n_actions, embed_dim, hidden_dim, num_layers, fkey,
+                    activation=hidden_activation)
+                self.forward_target_network = ForwardNet(
+                    self.feature_size, n_actions, embed_dim, hidden_dim, num_layers, fkey,
+                    activation=hidden_activation)
+            self.backward_network = BackwardNet(
+                self.feature_size, embed_dim, hidden_dim, num_layers, bkey, activation=hidden_activation)
+            self.backward_target_network = BackwardNet(
+                self.feature_size, embed_dim, hidden_dim, num_layers, bkey, activation=hidden_activation)
             params = dict(f=self.forward_network.params, b=self.backward_network.params)
             zeros = jax.tree_util.tree_map(jnp.zeros_like, params)
             self.state = dict(params=params, target=params,
                               optim=(jnp.asarray(0, jnp.int32), zeros, zeros), key=key)
+            if self.use_actor:
+                key, actor_key = jax.random.split(key)
+                actor_params = _init_mlp(actor_key, [self.feature_size + embed_dim]
+                                         + [actor_hidden_dim] * actor_num_layers + [action_dim])
+                actor_zeros = jax.tree_util.tree_map(jnp.zeros_like, actor_params)
+                self.state.update(key=key, actor=dict(
+                    params=actor_params, target=actor_params,
+                    optim=(jnp.asarray(0, jnp.int32), actor_zeros, actor_zeros)))
         self.buffer = ReplayBuffer(buffer_size, obs_dim, n_actions, buffer_device, seed,
                                    continuous=self.continuous, action_dim=action_dim)
         # All changing parameters, optimizer state, RNG, and replay are explicit
@@ -365,6 +430,8 @@ class FBLearner:
         self._export = jax.jit(self._export_impl)
         self._continuous_greedy = jax.jit(
             lambda p, x, w, key: self.select_displacements(p, self.featuriser.transform(x), w, key))
+        if self.use_actor:
+            self._actor_act = jax.jit(lambda p, x, w: self.actor_actions(p, self.featuriser.transform(x), w))
 
     def _sync_networks(self):
         self.forward_network.params, self.backward_network.params = self.state["params"]["f"], self.state["params"]["b"]
@@ -392,6 +459,22 @@ class FBLearner:
 
     def action_candidates(self, key):
         return self._sample_continuous_actions(key, (self.continuous_action_samples,))
+
+    def actor_actions(self, params, features, tasks):
+        tasks = jnp.broadcast_to(tasks, (features.shape[0], self.embed_dim))
+        tasks = tasks / jnp.sqrt(1 + jnp.sum(tasks**2, axis=-1, keepdims=True) / self.embed_dim)
+        inputs = jnp.concatenate((features, tasks), axis=-1)
+        return self.action_limit * jnp.tanh(_mlp(params, inputs, self._hidden_activation))
+
+    def _actor_loss(self, actor_params, forward_params, transitions, tasks):
+        features = self.featuriser.transform(transitions["obs"])
+        actions = self.actor_actions(actor_params, features, tasks)
+        f = self.forward_network.apply(forward_params, features, tasks, actions)
+        q = jnp.sum(f * tasks, axis=-1)
+        # Keep the BC weight interpretable as the scale of FB values changes.
+        scale = jax.lax.stop_gradient(jnp.maximum(jnp.mean(jnp.abs(q)), 1.0))
+        bc = jnp.mean(((actions - transitions["action"]) / self.action_limit)**2)
+        return -jnp.mean(q) / scale + self.actor_bc_coef * bc
 
     def forward_candidates(self, params, features, tasks, actions):
         """Return (batch, embedding, candidates) for shared displacement proposals."""
@@ -445,23 +528,28 @@ class FBLearner:
         return z_next
 
     def _loss(self, params, target, transitions, other, w, zero, goal_obs=None,
-              return_components=False, action_key=None):
+              return_components=False, action_key=None, actor_target=None):
         obs = self.featuriser.transform(transitions["obs"])
         obs_next = self.featuriser.transform(transitions["obs_next"])
         obs_other = self.featuriser.transform(other["obs"])
         stop = jax.lax.stop_gradient
-        if self.continuous:
-            actions = self.action_candidates(jax.random.PRNGKey(0) if action_key is None else action_key)
-            f_next_all = self.forward_candidates(target["f"], obs_next, w, actions)
+        if self.use_actor:
+            next_action = self.actor_actions(actor_target, obs_next, w)
+            f_next = self.forward_network.apply(target["f"], obs_next, w, next_action)
+            pi = None
         else:
-            f_next_all = self.forward_network.apply(target["f"], obs_next, w)
-        z_policy = jnp.einsum("sda,sd->sa", f_next_all, w)
-        z_policy = jnp.where(zero[:, None], 0.0, z_policy)
-        logits = z_policy / self.temperature
-        if not self.continuous:
-            logits = jnp.where(transitions["next_actions"], logits, -jnp.inf)
-        pi = jax.nn.softmax(logits, axis=-1)
-        f_next = jnp.einsum("sda,sa->sd", f_next_all, pi)
+            if self.continuous:
+                actions = self.action_candidates(jax.random.PRNGKey(0) if action_key is None else action_key)
+                f_next_all = self.forward_candidates(target["f"], obs_next, w, actions)
+            else:
+                f_next_all = self.forward_network.apply(target["f"], obs_next, w)
+            z_policy = jnp.einsum("sda,sd->sa", f_next_all, w)
+            z_policy = jnp.where(zero[:, None], 0.0, z_policy)
+            logits = z_policy / self.temperature
+            if not self.continuous:
+                logits = jnp.where(transitions["next_actions"], logits, -jnp.inf)
+            pi = jax.nn.softmax(logits, axis=-1)
+            f_next = jnp.einsum("sda,sa->sd", f_next_all, pi)
         b_next = self.backward_network.apply(target["b"], obs_other)
         z_next = stop(jnp.matmul(f_next, b_next.T, precision=jax.lax.Precision.HIGHEST))
         z_next = self._mask_goal_bootstrap(z_next, transitions["obs_next"], goal_obs, zero)
@@ -486,10 +574,12 @@ class FBLearner:
             reg_loss = jnp.mean(b_b_detach*stop(b_b_other)) - b_b_other_detach.mean()
         total = fb_loss + self.reg_coef*reg_loss
         if return_components:
+            entropy = (jnp.zeros_like(total) if pi is None
+                       else -jnp.mean(jnp.sum(jax.scipy.special.xlogy(pi, pi), axis=-1)))
             return dict(total=total, fb=fb_loss, regularization=reg_loss,
                         td=0.5*jnp.mean((z-self.discount_factor*z_next)**2),
                         immediate=-z_diag.mean(),
-                        entropy=-jnp.mean(jnp.sum(jax.scipy.special.xlogy(pi, pi), axis=-1)),
+                        entropy=entropy,
                         b_norm=jnp.mean(jnp.linalg.norm(b, axis=-1)),
                         f_norm=jnp.mean(jnp.linalg.norm(f, axis=-1)))
         return total
@@ -502,9 +592,23 @@ class FBLearner:
                 params["b"], self.featuriser.transform(goal_obs)))
         return _cauchy_ball(key, self.batch_size, self.embed_dim, scale=self.cauchy_scale)
 
+    def _learning_rate_at(self, step, base_rate=None):
+        """Return the rate for the next Adam update given the completed update count."""
+        rate = self.learning_rate if base_rate is None else base_rate
+        if self.lr_schedule == "cosine":
+            start = max(0, self.lr_warmup_steps - 1)
+            span = max(1, self.lr_schedule_steps - 1 - start)
+            progress = jnp.clip((step - start) / span, 0.0, 1.0)
+            cosine = 0.5 * (1.0 + jnp.cos(np.pi * progress))
+            rate *= self.lr_end_factor + (1.0 - self.lr_end_factor) * cosine
+        if self.lr_warmup_steps:
+            warmup = jnp.minimum((step + 1) / self.lr_warmup_steps, 1.0)
+            rate *= warmup
+        return rate
+
     def _train_impl(self, state, transitions, other, goal_obs=None):
         action_key = None
-        if self.continuous:
+        if self.continuous and not self.use_actor:
             key, wkey, zkey, action_key = jax.random.split(state["key"], 4)
         else:
             key, wkey, zkey = jax.random.split(state["key"], 3)
@@ -512,14 +616,27 @@ class FBLearner:
         zero = jax.random.uniform(zkey, (self.batch_size,)) > (1-self.zero_z_p)
         w = jnp.where(zero[:, None], 0.0, w)
         loss, grads = jax.value_and_grad(self._loss)(
-            state["params"], state["target"], transitions, other, w, zero, goal_obs, action_key=action_key)
+            state["params"], state["target"], transitions, other, w, zero, goal_obs, action_key=action_key,
+            actor_target=state["actor"]["target"] if self.use_actor else None)
         if self.max_grad_norm is not None:
             grads = {name: _clip(value, self.max_grad_norm) for name, value in grads.items()}
         params, optim = _adam(
-            state["params"], grads, state["optim"], self.learning_rate,
+            state["params"], grads, state["optim"], self._learning_rate_at(state["optim"][0]),
             self.adam_beta1, self.adam_beta2, self.adam_eps,
         )
-        return dict(params=params, target=state["target"], optim=optim, key=key), loss
+        next_state = dict(state, params=params, optim=optim, key=key)
+        if self.use_actor:
+            actor = state["actor"]
+            actor_loss, actor_grads = jax.value_and_grad(self._actor_loss)(
+                actor["params"], params["f"], transitions, w)
+            if self.max_grad_norm is not None:
+                actor_grads = _clip(actor_grads, self.max_grad_norm)
+            rate = self._learning_rate_at(actor["optim"][0], self.actor_learning_rate)
+            actor_params, actor_optim = _adam(actor["params"], actor_grads, actor["optim"], rate,
+                                            self.adam_beta1, self.adam_beta2, self.adam_eps)
+            next_state["actor"] = dict(actor, params=actor_params, optim=actor_optim)
+            loss = jnp.where(jnp.isfinite(actor_loss), loss, jnp.nan)
+        return next_state, loss
 
     def update_network(self, return_device_loss=False):
         transitions = {k: _array(v, self.device, v.dtype) for k, v in self.buffer.sample(self.batch_size).items()}
@@ -565,6 +682,9 @@ class FBLearner:
 
     def soft_update_target_networks(self):
         self.state = dict(self.state, target=self._soft_update(self.state["target"], self.state["params"]))
+        if self.use_actor:
+            actor = self.state["actor"]
+            self.state["actor"] = dict(actor, target=self._soft_update(actor["target"], actor["params"]))
         self._sync_networks()
 
     def sample_cauchy_ball(self, n, eps=1e-10):
@@ -590,10 +710,10 @@ class FBLearner:
         z = _array(np.zeros((obs.shape[0], self.embed_dim)), self.device) if z is None else _array(z, self.device)
         if self.continuous:
             if action is None:
-                raise ValueError("Continuous embed_F requires an (x, y) displacement per observation")
+                raise ValueError("Continuous embed_F requires one action per observation")
             action = jnp.atleast_2d(_array(action, self.device))
-            if action.shape != (obs.shape[0], 2):
-                raise ValueError("Expected actions of shape (batch, 2)")
+            if action.shape != (obs.shape[0], self.action_dim):
+                raise ValueError(f"Expected actions of shape (batch, {self.action_dim})")
             return self._embed_f(self.state["params"]["f"], obs, z, action)
         f = self._embed_f(self.state["params"]["f"], obs, z)
         if action is None:
@@ -601,10 +721,13 @@ class FBLearner:
         action = jnp.atleast_1d(_array(action, self.device, jnp.int32))
         return f[jnp.arange(len(action)), :, action]
 
-    def _export_impl(self, params, observations, available_actions):
+    def _export_impl(self, params, observations, available_actions, actor_target=None):
         obs = self.featuriser.transform(observations)
         tasks = jnp.zeros((obs.shape[0], self.embed_dim))
-        if self.continuous:
+        if self.use_actor:
+            actions = self.actor_actions(actor_target, obs, tasks)
+            f_mean = self.forward_network.apply(params["f"], obs, tasks, actions)
+        elif self.continuous:
             actions = self.action_candidates(jax.random.PRNGKey(0))
             f_mean = self.forward_candidates(params["f"], obs, tasks, actions).mean(axis=-1)
         else:
@@ -617,7 +740,8 @@ class FBLearner:
         observations = _array(observations, self.device)
         assert observations.ndim == 2, "export_sr is batch-only: expects (n, obs_dim) with n >= 2"
         mask = None if self.continuous else _array(available_actions, self.device, jnp.bool_)
-        return self._export(self.state["params"], observations, mask)
+        actor_target = self.state["actor"]["target"] if self.use_actor else None
+        return self._export(self.state["params"], observations, mask, actor_target)
 
     def act(self, obs, w, target_network=False, available_actions=None, action_mask=None, *, key=None):
         """Masked greedy actions; absent a mask, all actions are available.
@@ -631,10 +755,13 @@ class FBLearner:
         if self.continuous:
             if available_actions is not None or action_mask is not None:
                 raise ValueError("Continuous actions do not use discrete action masks")
+            tasks = jnp.atleast_2d(_array(w, self.device))
+            if self.use_actor:
+                actor = self.state["actor"]
+                return self._actor_act(actor["target" if target_network else "params"], obs, tasks)
             if key is None:
                 key = jax.random.PRNGKey(self._python_rng.getrandbits(32))
             params = self.state["target" if target_network else "params"]["f"]
-            tasks = jnp.atleast_2d(_array(w, self.device))
             return self._continuous_greedy(params, obs, tasks, jax.device_put(key, self.device))
         if available_actions is not None:
             ids = np.asarray(available_actions)
@@ -656,7 +783,7 @@ class FBLearner:
         if self.continuous:
             if available_actions is not None:
                 raise ValueError("Continuous actions do not use discrete action masks")
-            if self._python_rng.random() < epsilon:
+            if not self.use_actor and self._python_rng.random() < epsilon:
                 key = jax.random.PRNGKey(self._python_rng.getrandbits(32))
                 return self._sample_continuous_actions(key)
             return self.act(obs, g, target_network=target_network)[0]

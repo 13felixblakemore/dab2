@@ -3,6 +3,7 @@ from pathlib import Path
 import pickle
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import jax
 import jax.numpy as jnp
@@ -238,6 +239,78 @@ class ContinuingLearnerTests(unittest.TestCase):
         for actual, expected in zip(paths, random_paths):
             self.assertEqual(actual['goal'], expected['goal'])
             self.assertEqual(actual['path'][0], expected['path'][0])
+
+
+class ContinuousActorTests(unittest.TestCase):
+    def test_actor_training_density_rollout_and_checkpoint_skip_action_proposals(self):
+        from dab_first_hitting import compute_density_terms
+        from evaluate_ogbench_options import make_policy
+        from run_ogbench_fb_pipeline import OGBenchMazeFB
+
+        model = OGBenchMazeFB(
+            obs_dim=29, n_actions=None, embed_dim=4, hidden_dim=8, num_layers=0,
+            device="cpu", buffer_size=8, batch_size=4, action_space="continuous",
+            action_dim=8, action_limit=1.0, continuous_policy="actor",
+            actor_hidden_dim=8, actor_num_layers=1, polyak_coef=0.5,
+        )
+        rng = np.random.default_rng(2)
+        obs = jnp.asarray(rng.standard_normal((8, 29), dtype=np.float32))
+        replay = dict(obs=obs, obs_next=jnp.roll(obs, 1, axis=0),
+                      action=jnp.full((8, 8), 0.5, dtype=obs.dtype))
+        model.buffer.add_batch(replay)
+        original_actor = model.state["actor"]["params"]
+        with patch.object(model, "action_candidates", side_effect=AssertionError("Sampled an action")):
+            self.assertTrue(np.isfinite(model.update_network()))
+            model.state, losses = model._train_many(model.state, replay, len(obs), 2)
+            self.assertTrue(np.isfinite(losses).all())
+            self.assertEqual(int(model.state["actor"]["optim"][0]), 3)
+            trained_actor = model.state["actor"]["params"]
+            self.assertTrue(any(not np.array_equal(before, after) for before, after in
+                                zip(jax.tree.leaves(original_actor), jax.tree.leaves(trained_actor))))
+            for before, target in zip(jax.tree.leaves(original_actor),
+                                      jax.tree.leaves(model.state["actor"]["target"])):
+                np.testing.assert_array_equal(before, target)
+            model.soft_update_target_networks()
+            for target, before, after in zip(jax.tree.leaves(model.state["actor"]["target"]),
+                                             jax.tree.leaves(original_actor), jax.tree.leaves(trained_actor)):
+                np.testing.assert_allclose(target, 0.5 * (before + after), atol=1e-7)
+
+            starts, goals = obs[:2], obs[2:4]
+            tasks = model.embed_B(goals)
+            key = jax.random.PRNGKey(3)
+            actions = model.act(starts, tasks[0], target_network=True)
+            self.assertEqual(actions.shape, (2, 8))
+            self.assertTrue(np.all(np.abs(actions) <= 1.0))
+            self.assertFalse(np.allclose(actions, model.act(starts, -tasks[0], target_network=True)))
+            rollout = make_policy(model, 1, 0, "epsilon-greedy", None, 1.0)
+            np.testing.assert_allclose(rollout(starts, tasks[0], key), actions, atol=1e-7)
+            b_states = model.embed_B(obs)
+            terms = compute_density_terms(model, obs, b_states, starts, goals, tasks, "actor", None, 2)
+            f_starts = model.embed_F(starts, tasks, model.act(starts, tasks, target_network=True))
+            np.testing.assert_allclose(terms[0], f_starts @ b_states.T, atol=1e-6)
+            self.assertTrue(np.isfinite(model.export_sr(obs)).all())
+
+        with tempfile.TemporaryDirectory() as output:
+            checkpoint = Path(output) / "actor.pkl"
+            model.save(checkpoint)
+            restored = OGBenchMazeFB.from_checkpoint(checkpoint)
+            self.assertTrue(restored.use_actor)
+            self.assertEqual(int(restored.state["actor"]["optim"][0]), 3)
+            np.testing.assert_array_equal(restored.act(starts, tasks[0], target_network=True), actions)
+
+    def test_behavior_cloning_weight_penalizes_deviation_from_replay(self):
+        model = FBLearner(
+            obs_dim=29, n_actions=None, embed_dim=4, hidden_dim=8, num_layers=0,
+            device="cpu", buffer_size=1, action_space="continuous",
+            action_dim=8, action_limit=1.0, continuous_action_box=True,
+            continuous_policy="actor", actor_hidden_dim=8, actor_num_layers=1, actor_bc_coef=2.0,
+        )
+        obs, tasks = jnp.zeros((2, 29)), jnp.zeros((2, 4))
+        actor = model.state["actor"]["params"]
+        actions = model.actor_actions(actor, obs, tasks)
+        replay = dict(obs=obs, action=actions + 0.25)
+        loss = model._actor_loss(actor, model.state["params"]["f"], replay, tasks)
+        np.testing.assert_allclose(loss, 2.0 * 0.25**2, atol=1e-7)
 
 
 if __name__ == '__main__':

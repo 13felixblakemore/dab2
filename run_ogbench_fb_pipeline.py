@@ -5,6 +5,8 @@ options in MuJoCo from the same starts. It saves per-peak success rates and
 first-hit steps in option_success_k<K>.{csv,npz} for epsilon-greedy and
 option_success_k<K>_boltzmann.{csv,npz} for Boltzmann. Select one policy with
 --option-policy or set --option-starts=0 to skip rollouts.
+With --continuous-policy=actor, FB bootstrapping, DAB and options use a learned
+deterministic policy. Option sampling flags apply only to the sampled policy.
 
 Install ogbench alongside the project requirements. Run from the project root:
     python run_ogbench_fb_pipeline.py "@experiments/ogbench/medium_navigate.json"
@@ -71,6 +73,7 @@ def expand_json_configs(parser, argv):
         for key, value in config.items():
             if value is None and key in (
                 "dataset_path", "checkpoint", "peak_tolerance", "peak_margin", "option_temperature",
+                "actor_learning_rate",
             ):
                 continue
             if type(value) not in (str, int, float):
@@ -122,7 +125,15 @@ def arguments(argv=None):
     parser.add_argument("--hidden-dim", type=int, default=128)
     parser.add_argument("--num-layers", type=int, default=2,
                         help="Additional hidden layers after the first")
+    parser.add_argument("--activation", choices=("relu", "gelu"), default="relu",
+                        help="Hidden-layer activation for FB training (default: relu)")
     parser.add_argument("--learning-rate", type=float, default=3e-4)
+    parser.add_argument("--lr-schedule", choices=("constant", "cosine"), default="constant",
+                        help="Learning rate schedule over --updates (default: constant)")
+    parser.add_argument("--lr-warmup-steps", type=int, default=0,
+                        help="Optimizer updates to ramp up to --learning-rate (default: 0)")
+    parser.add_argument("--lr-end-factor", type=float, default=0.1,
+                        help="Final cosine rate as a fraction of --learning-rate (default: 0.1)")
     parser.add_argument("--adam-beta1", type=float, default=0.9)
     parser.add_argument("--adam-beta2", type=float, default=0.999)
     parser.add_argument("--adam-eps", type=float, default=1e-8)
@@ -142,6 +153,16 @@ def arguments(argv=None):
     parser.add_argument("--zero-z-p", type=float, default=0.0, help="Probability of a zero task vector")
     parser.add_argument("--continuous-action-samples", type=int, default=32,
                         help="Uniform Box action candidates per proposal set")
+    parser.add_argument("--continuous-policy", choices=("sampled", "actor"), default="sampled",
+                        help="Continuous policy used for FB targets, DAB and rollouts (default: sampled)")
+    parser.add_argument("--actor-hidden-dim", type=int, default=256,
+                        help="Width of each actor hidden layer (default: 256)")
+    parser.add_argument("--actor-num-layers", type=int, default=2,
+                        help="Number of actor hidden layers (default: 2)")
+    parser.add_argument("--actor-learning-rate", type=float,
+                        help="Actor base learning rate (defaults to --learning-rate, uses the same schedule)")
+    parser.add_argument("--actor-bc-coef", type=float, default=1.0,
+                        help="Replay-action MSE weight for the actor (default: 1.0, 0 disables it)")
     parser.add_argument("--rbf-grid", type=int, default=0,
                         help="RBF centers per axis (0 uses scaled x/y directly)")
     parser.add_argument("--rbf-sigma-scale", type=float, default=1.0,
@@ -176,6 +197,18 @@ def arguments(argv=None):
     if min(args.updates, args.target_update_interval, args.batch_size, args.embed_dim, args.hidden_dim,
            args.pairs, args.ant_states_per_cell, args.dab_batch_size, args.dab_proposal_sets, args.k) < 1:
         parser.error("Update, batch, network dimension, pair, proposal set, and neighborhood counts must be positive")
+    if not 0 <= args.lr_warmup_steps < args.updates:
+        parser.error("Learning rate warmup must be nonnegative and shorter than --updates")
+    if not 0 <= args.lr_end_factor <= 1:
+        parser.error("Learning rate end factor must be in [0, 1]")
+    if min(args.actor_hidden_dim, args.actor_num_layers) < 1:
+        parser.error("Actor width and layer count must be positive")
+    if args.actor_learning_rate is not None and (
+        not np.isfinite(args.actor_learning_rate) or args.actor_learning_rate <= 0
+    ):
+        parser.error("Actor learning rate must be finite and positive")
+    if not np.isfinite(args.actor_bc_coef) or args.actor_bc_coef < 0:
+        parser.error("Actor behavior cloning weight must be finite and nonnegative")
     if args.num_layers < 0 or args.continuous_action_samples < 2:
         parser.error("Layer count must be nonnegative and action candidates must number at least 2")
     if args.grid_size < 2 or args.rbf_grid < 0 or args.rbf_grid == 1:
@@ -280,11 +313,16 @@ def train(args, dataset, action_limit, origin, scale, bounds, metadata):
         buffer_size=capacity,
         seed=args.seed, batch_size=args.batch_size, hidden_dim=args.hidden_dim, num_layers=args.num_layers,
         learning_rate=args.learning_rate, adam_beta1=args.adam_beta1, adam_beta2=args.adam_beta2,
+        lr_schedule=args.lr_schedule, lr_warmup_steps=args.lr_warmup_steps, lr_end_factor=args.lr_end_factor,
+        lr_schedule_steps=args.updates if args.lr_schedule == "cosine" else None,
         adam_eps=args.adam_eps, max_grad_norm=args.max_grad_norm, polyak_coef=args.polyak_coef,
         discount_factor=args.discount, temperature=args.temperature,
         reg_coef=args.reg_coef, b_regularization=args.b_regularization,
         z_sampling=args.z_sampling, cauchy_scale=args.cauchy_scale, zero_z_p=args.zero_z_p,
-        goal_terminated=False, featuriser=featuriser,
+        goal_terminated=False, featuriser=featuriser, activation=args.activation,
+        continuous_policy=args.continuous_policy, actor_hidden_dim=args.actor_hidden_dim,
+        actor_num_layers=args.actor_num_layers, actor_learning_rate=args.actor_learning_rate,
+        actor_bc_coef=args.actor_bc_coef,
     )
     # OGBench's loader discards the dummy transition at each episode boundary.
     # Use a continuing FB target so every density term follows the same policy.
@@ -306,7 +344,7 @@ def train(args, dataset, action_limit, origin, scale, bounds, metadata):
         if end % 1000 == 0 or end == args.updates:
             print(f"FB updates {end:,}/{args.updates:,}, loss {losses[max(0, end - 1000):end].mean():.5f}",
                   flush=True)
-    learner.environment_config = metadata
+    learner.environment_config = dict(metadata, action_proposals="actor" if learner.use_actor else "uniform_box")
     learner.save(args.output_dir / "fb_checkpoint.pkl")
     np.save(args.output_dir / "training_losses.npy", losses)
     return learner
@@ -432,7 +470,7 @@ def analyze(args, learner, x, y, free, origin, scale, observations=None):
                         start_indices=starts, goal_indices=goals)
     densities = compute_density_terms(
         learner, states, learner.embed_B(states), u, v, learner.embed_B(v),
-        "softmax", learner.temperature, args.dab_batch_size, seed=args.seed,
+        "actor" if learner.use_actor else "softmax", learner.temperature, args.dab_batch_size, seed=args.seed,
         proposal_sets=args.dab_proposal_sets,
     )
     hits = evaluate_first_hitting(
@@ -505,7 +543,6 @@ def main():
 
     metadata = {
         "dataset": args.dataset, "observation_origin": origin.tolist(), "observation_scale": scale,
-        "action_proposals": "uniform_box",
     }
     args.output_dir.mkdir(parents=True, exist_ok=True)
     if any(args.output_dir.iterdir()):
@@ -519,6 +556,7 @@ def main():
         learner = OGBenchMazeFB.from_checkpoint(args.checkpoint, device=args.device)
         saved = learner.environment_config or {}
         if (any(saved.get(key) != value for key, value in metadata.items()) or not learner.continuous
+                or saved.get("action_proposals") != ("actor" if learner.use_actor else "uniform_box")
                 or not learner.continuous_action_box
                 or learner.action_limit != action_limit or learner.action_dim != action_dim
                 or learner.config["obs_dim"] != obs_dim):
