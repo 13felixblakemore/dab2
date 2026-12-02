@@ -41,10 +41,12 @@ def option_targets(archive, observations, start_count):
 def make_policy(learner, proposal_sets, seed, policy, temperature, epsilon):
     if getattr(learner, "use_actor", False):
         actor_target = learner.state["actor"]["target"]
+        forward_target = learner.state["target"]["f"]
 
         @jax.jit
         def actor_action(observations, task, key):
-            return learner.actor_actions(actor_target, learner.featuriser.transform(observations), task)
+            return learner.actor_policy_actions(
+                actor_target, forward_target, learner.featuriser.transform(observations), task)
 
         return actor_action
 
@@ -135,6 +137,8 @@ def evaluate_options(args, learner, observations, normalize):
         starts, goals, goal_states, scores = option_targets(archive, observations, args.option_starts)
     requested_policy = ("actor" if getattr(learner, "use_actor", False)
                         else getattr(args, "option_policy", "epsilon-greedy"))
+    if requested_policy == "actor" and learner.actor_search_steps:
+        requested_policy = "actor-search"
     policies = ("epsilon-greedy", "boltzmann") if requested_policy == "both" else (requested_policy,)
     for policy in policies:
         _, temperature = option_policy_settings(args, learner, policy=policy)

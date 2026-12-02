@@ -1,0 +1,2 @@
+option,x,y,epsilon,starts_outside_goal,successes,success_rate,actor_successes,both_success,epsilon_greedy_only,actor_only
+2,5.92,8.799999999999999,0.02,254,39,0.15354330708661418,32,11,28,21

@@ -109,6 +109,7 @@ def compute_density_terms(learner, states, b_states, u, v, z, policy, temperatur
     if use_actor:
         params = learner.state["params"]["f"]
         actor_target = learner.state["actor"]["target"]
+        policy_params = learner.state["target"]["f"]
     elif continuous:
         params = learner.state["params"]["f"]
         policy_params = learner.state["target"]["f"] if policy == "softmax" else params
@@ -117,7 +118,7 @@ def compute_density_terms(learner, states, b_states, u, v, z, policy, temperatur
     def chosen_forward(obs, tasks):
         if use_actor:
             features = learner.featuriser.transform(obs)
-            actions = learner.actor_actions(actor_target, features, tasks)
+            actions = learner.actor_policy_actions(actor_target, policy_params, features, tasks)
             return learner.forward_network.apply(params, features, tasks, actions)
         if continuous:
             features = learner.featuriser.transform(obs)

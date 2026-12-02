@@ -165,6 +165,10 @@ def arguments(argv=None):
                         help="Actor base learning rate (defaults to --learning-rate, uses the same schedule)")
     parser.add_argument("--actor-bc-coef", type=float, default=1.0,
                         help="Replay-action MSE weight for the actor (default: 1.0, 0 disables it)")
+    parser.add_argument("--actor-search-steps", type=int, default=0,
+                        help="Projected FB action-search steps from the actor's action (default: 0)")
+    parser.add_argument("--actor-search-radius", type=float, default=0.2,
+                        help="Maximum change per actuator in units of the action limit (default: 0.2)")
     parser.add_argument("--rbf-grid", type=int, default=0,
                         help="RBF centers per axis (0 uses scaled x/y directly)")
     parser.add_argument("--rbf-sigma-scale", type=float, default=1.0,
@@ -213,6 +217,10 @@ def arguments(argv=None):
         parser.error("Actor learning rate must be finite and positive")
     if not np.isfinite(args.actor_bc_coef) or args.actor_bc_coef < 0:
         parser.error("Actor behavior cloning weight must be finite and nonnegative")
+    if args.actor_search_steps < 0 or (args.actor_search_steps and args.continuous_policy != "actor"):
+        parser.error("Actor search steps must be nonnegative and require --continuous-policy=actor when enabled")
+    if not 0 < args.actor_search_radius <= 2:
+        parser.error("Actor search radius must be in (0, 2]")
     if args.num_layers < 0 or args.continuous_action_samples < 2:
         parser.error("Layer count must be nonnegative and action candidates must number at least 2")
     if args.grid_size < 2 or args.rbf_grid < 0 or args.rbf_grid == 1:
@@ -335,7 +343,8 @@ def train(args, dataset, action_limit, origin, scale, bounds, metadata):
         goal_terminated=False, featuriser=featuriser, activation=args.activation,
         continuous_policy=args.continuous_policy, actor_hidden_dim=args.actor_hidden_dim,
         actor_num_layers=args.actor_num_layers, actor_learning_rate=args.actor_learning_rate,
-        actor_bc_coef=args.actor_bc_coef,
+        actor_bc_coef=args.actor_bc_coef, actor_search_steps=args.actor_search_steps,
+        actor_search_radius=args.actor_search_radius,
     )
     # OGBench's loader discards the dummy transition at each episode boundary.
     # Use a continuing FB target so every density term follows the same policy.
