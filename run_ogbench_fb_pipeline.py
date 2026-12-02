@@ -112,6 +112,8 @@ def arguments(argv=None):
                         help="Local OGBench training .npz, also used for AntMaze checkpoint analysis")
     parser.add_argument("--checkpoint", type=Path,
                         help="Analyze a trusted FB checkpoint produced by this script")
+    parser.add_argument("--checkpoint-interval", type=int, default=0,
+                        help="Save intermediate checkpoints every N optimizer updates (0 disables)")
     parser.add_argument("--dataset-dir", type=Path, default=Path("~/.ogbench/data"),
                         help="Cache directory for OGBench downloads")
     parser.add_argument("--updates", type=int, default=50_000)
@@ -199,6 +201,8 @@ def arguments(argv=None):
         parser.error("Update, batch, network dimension, pair, proposal set, and neighborhood counts must be positive")
     if not 0 <= args.lr_warmup_steps < args.updates:
         parser.error("Learning rate warmup must be nonnegative and shorter than --updates")
+    if args.checkpoint_interval < 0:
+        parser.error("Checkpoint interval must be nonnegative")
     if not 0 <= args.lr_end_factor <= 1:
         parser.error("Learning rate end factor must be in [0, 1]")
     if min(args.actor_hidden_dim, args.actor_num_layers) < 1:
@@ -289,6 +293,15 @@ def normalize_ant_observations(observations, metadata):
     return normalized
 
 
+def save_checkpoint(learner, path):
+    temporary = path.with_suffix(".pkl.tmp")
+    try:
+        learner.save(temporary)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def train(args, dataset, action_limit, origin, scale, bounds, metadata):
     obs, next_obs, actions = (dataset[key] for key in ("observations", "next_observations", "actions"))
     antmaze = args.dataset in ANTMAZE_DATASETS
@@ -333,19 +346,30 @@ def train(args, dataset, action_limit, origin, scale, bounds, metadata):
         "action": actions[-capacity:] if antmaze else actions,
     })
     print(f"Training FB on {learner.buffer.size:,} {args.dataset} transitions", flush=True)
+    learner.environment_config = dict(metadata, action_proposals="actor" if learner.use_actor else "uniform_box")
     losses = np.empty(args.updates, dtype=np.float32)
-    for start in range(0, args.updates, args.target_update_interval):
-        end = min(start + args.target_update_interval, args.updates)
+    end = 0
+    next_target = args.target_update_interval
+    next_checkpoint = args.checkpoint_interval or args.updates
+    while end < args.updates:
+        start = end
+        end = min(next_target, next_checkpoint, args.updates)
         batch_losses = np.asarray(learner.update_networks(end - start))
         if not np.isfinite(batch_losses).all():
             raise FloatingPointError(f"Nonfinite FB training loss at updates {start + 1}–{end}")
         losses[start:end] = batch_losses
-        learner.soft_update_target_networks()
+        if end == next_target or end == args.updates:
+            learner.soft_update_target_networks()
+            next_target += args.target_update_interval
+        if end == next_checkpoint and end < args.updates:
+            path = args.output_dir / f"fb_checkpoint_step_{end:07d}.pkl"
+            save_checkpoint(learner, path)
+            print(f"Saved FB checkpoint at {end:,} updates to {path}", flush=True)
+            next_checkpoint += args.checkpoint_interval
         if end % 1000 == 0 or end == args.updates:
             print(f"FB updates {end:,}/{args.updates:,}, loss {losses[max(0, end - 1000):end].mean():.5f}",
                   flush=True)
-    learner.environment_config = dict(metadata, action_proposals="actor" if learner.use_actor else "uniform_box")
-    learner.save(args.output_dir / "fb_checkpoint.pkl")
+    save_checkpoint(learner, args.output_dir / "fb_checkpoint.pkl")
     np.save(args.output_dir / "training_losses.npy", losses)
     return learner
 
