@@ -10,8 +10,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-import torch
-from torch.nn import functional as F
 
 
 ANTMAZE_DATASET = "antmaze-medium-navigate-v0"
@@ -33,9 +31,13 @@ class AntMazeReplay:
         return len(self.observations)
 
     def sample_indices(self, batch_size, *, generator=None):
+        import torch
+
         return torch.randint(len(self), (batch_size,), generator=generator, device="cpu").numpy()
 
     def sample(self, batch_size, *, generator=None, device="cpu"):
+        import torch
+
         indices = self.sample_indices(batch_size, generator=generator)
         return tuple(torch.as_tensor(array[indices], device=device) for array in (
             self.observations, self.actions, self.next_observations, self.terminated,
@@ -111,12 +113,15 @@ def relabel_antmaze_reward(next_qpos, goal_xy):
     return (distance <= 0.5).astype(np.float32)[:, None]
 
 
-@torch.no_grad()
 def reward_inference(agent, next_obs, reward):
     """Project the reward-weighted sum of next-state B embeddings onto the task sphere."""
-    embeddings = agent.embed_backward(next_obs)
-    task = reward.reshape(1, -1) @ embeddings
-    return math.sqrt(task.shape[-1]) * F.normalize(task, dim=-1)
+    import torch
+    from torch.nn.functional import normalize
+
+    with torch.no_grad():
+        embeddings = agent.embed_backward(next_obs)
+        task = reward.reshape(1, -1) @ embeddings
+        return math.sqrt(task.shape[-1]) * normalize(task, dim=-1)
 
 
 def _goal_position(make_env, task):
@@ -128,8 +133,7 @@ def _goal_position(make_env, task):
         env.close()
 
 
-@torch.no_grad()
-def _rollout(env, agent, task, episodes, device):
+def _rollout(env, act, task, episodes):
     returns, lengths, successes = [], [], []
     for _ in range(episodes):
         observation, info = env.reset()
@@ -137,9 +141,7 @@ def _rollout(env, agent, task, episodes, device):
         total_reward, steps = 0.0, 0
         terminated = truncated = False
         while not (terminated or truncated):
-            obs_tensor = torch.as_tensor(observation, dtype=torch.float32, device=device).unsqueeze(0)
-            action = agent.act(obs_tensor, task).cpu().numpy()[0]
-            observation, reward, terminated, truncated, info = env.step(action)
+            observation, reward, terminated, truncated, info = env.step(act(observation, task))
             success |= bool(info.get("success", False))
             total_reward += float(reward)
             steps += 1
@@ -149,12 +151,37 @@ def _rollout(env, agent, task, episodes, device):
     return {"reward": returns, "length": lengths, "success": successes}
 
 
-@torch.no_grad()
 def evaluate_antmaze(
     agent, replay, *, device, num_episodes=EVALUATION_EPISODES, num_inference_samples=INFERENCE_SAMPLES,
     env_seed=0, generator=None,
 ):
     """Infer one task for each fixed OGBench goal and score independent episodes."""
+    import torch
+
+    def sample_indices(count):
+        return replay.sample_indices(count, generator=generator)
+
+    def infer_task(next_observations, rewards):
+        return reward_inference(
+            agent, torch.as_tensor(next_observations, device=device), torch.as_tensor(rewards, device=device),
+        )
+
+    def act(observation, task):
+        obs = torch.as_tensor(observation, dtype=torch.float32, device=device).unsqueeze(0)
+        return agent.act(obs, task).cpu().numpy()[0]
+
+    with torch.no_grad():
+        return evaluate_antmaze_policy(
+            replay, sample_indices=sample_indices, infer_task=infer_task, act=act, num_episodes=num_episodes,
+            num_inference_samples=num_inference_samples, env_seed=env_seed,
+        )
+
+
+def evaluate_antmaze_policy(
+    replay, *, sample_indices, infer_task, act, num_episodes=EVALUATION_EPISODES,
+    num_inference_samples=INFERENCE_SAMPLES, env_seed=0,
+):
+    """Apply the shared benchmark protocol to replay, inference, and policy callbacks."""
     if num_episodes < 1 or num_inference_samples < 1:
         raise ValueError("Evaluation episode and inference sample counts must be positive")
     from ogbench.utils import make_env_and_datasets
@@ -164,14 +191,11 @@ def evaluate_antmaze(
         env = make_env_and_datasets(task_name, env_only=True, height=64, width=64)
         try:
             env.reset(seed=env_seed)
-            indices = replay.sample_indices(num_inference_samples, generator=generator)
+            indices = sample_indices(num_inference_samples)
             goal = _goal_position(make_env_and_datasets, task_name)
             rewards = relabel_antmaze_reward(replay.next_qpos[indices], goal)
-            task = reward_inference(
-                agent, torch.as_tensor(replay.next_observations[indices], device=device),
-                torch.as_tensor(rewards, device=device),
-            )
-            metrics = _rollout(env, agent, task, num_episodes, device)
+            task = infer_task(replay.next_observations[indices], rewards)
+            metrics = _rollout(env, act, task, num_episodes)
             metrics.update(
                 success_rate=float(np.mean(metrics["success"])),
                 reward_mean=float(np.mean(metrics["reward"])),

@@ -121,3 +121,27 @@ The reference comparisons use synthetic data and the pinned upstream function bo
 - The train and evaluate help commands and a forward pass with the published network sizes and AntMaze observation and action dimensions also passed.
 
 The pinned source and launch settings were inspected statically. The comparisons establish parity for the exercised synthetic tensors. Live MuJoCo evaluation, the CUDA compiled path, and benchmark performance remain unverified. No optimization-based training experiments were launched.
+
+## JAX backend
+
+The same four presets work with either backend. PyTorch remains the default. On a Linux GPU with CUDA-enabled JAX, run the JAX variant with the same AntMaze replay file or prepared episode directory:
+
+```bash
+python -m fb_navigation.training.run_td_jepa_fb train \
+  --backend jax --device cuda --seed 3917 \
+  --config experiments/ogbench/td_jepa_fb/antmaze_a.json \
+  --dataset-path "$REPLAY"
+```
+
+Add `--resume` to resume in place. JAX has its own output directory and checkpoint format. The checkpoint includes online weights, targets, Adam state and replay/policy RNG state. Use the matching backend to evaluate a trusted checkpoint:
+
+```bash
+python -m fb_navigation.training.run_td_jepa_fb evaluate \
+  --backend jax --device cuda \
+  --checkpoint results/td_jepa_fb/antmaze_a/jax/seed_3917/checkpoint_final.pkl \
+  --dataset-path "$REPLAY"
+```
+
+The JAX path places the training replay arrays on the selected device and compiles replay sampling, FB Adam, actor and flow Adam, and target EMA into one update loop. It can run blocks of updates between log, checkpoint, and evaluation boundaries. The benchmark shares task resets, reward relabeling, rollout, and scoring code between the backends. Architecture, losses, and update order are the same. The same seed does not generate identical initial parameters, replay rows, or Gaussian draws across the different random number generators. Floating-point kernels can also differ.
+
+CPU comparisons exercise identical weights and supplied stochastic draws for all five model outputs, loss and gradient terms, and a complete compiled Adam and target update. Separate tests check JIT replay block ordering, checkpoint restore, and the two adapters' results on the same mocked AntMaze episodes. GPU compilation, end-to-end simulator evaluation, throughput, and benchmark success have yet to be measured with JAX.

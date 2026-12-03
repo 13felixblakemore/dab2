@@ -5,6 +5,7 @@ from pathlib import Path
 from types import ModuleType
 from unittest.mock import patch
 
+import jax
 import numpy as np
 import torch
 
@@ -16,6 +17,7 @@ from fb_navigation.evaluation.td_jepa_fb_ogbench import (
     relabel_antmaze_reward,
     reward_inference,
 )
+from fb_navigation.evaluation.td_jepa_fb_ogbench_jax import JaxAntMazeReplay, evaluate_antmaze_jax
 
 
 class AntMazeReplayTests(unittest.TestCase):
@@ -69,6 +71,19 @@ class AntMazeReplayTests(unittest.TestCase):
             np.savez(Path(directory) / "episode_000000_2.npz", observation=states, action=states,
                      physics=states, discount=np.array([0, 1, 0]))
             np.testing.assert_array_equal(load_replay(directory).terminated, [[False], [True]])
+
+    def test_jax_replay_transfers_only_training_arrays_to_the_selected_device(self):
+        frames = np.array([[1.0, 0.0], [0.0, 1.0]], dtype=np.float32)
+        replay = AntMazeReplay(frames, np.zeros_like(frames), frames[::-1],
+                              np.array([[False], [True]]), np.zeros_like(frames, dtype=np.float64))
+        device = jax.devices("cpu")[0]
+        placed = JaxAntMazeReplay.from_replay(replay, device)
+        arrays = (replay.observations, replay.actions, replay.next_observations, replay.terminated)
+        for actual, expected in zip(placed.training_arrays, arrays, strict=True):
+            self.assertEqual(actual.device, device)
+            self.assertEqual(actual.dtype, expected.dtype)
+            np.testing.assert_array_equal(actual, expected)
+        self.assertIsInstance(replay.next_qpos, np.ndarray)
 
 
 class AntMazeEvaluationTests(unittest.TestCase):
@@ -124,6 +139,29 @@ class AntMazeEvaluationTests(unittest.TestCase):
                 self.noise_calls += 1
                 return torch.zeros((1, 2))
 
+        class FakeJaxAgent:
+            def __init__(self):
+                self.noise_calls = 0
+                self.inference_calls = 0
+
+            def sample_indices(self, replay_size, count):
+                self_test.assertEqual(replay_size, 1)
+                return jax.device_put(np.zeros(count, dtype=np.int32))
+
+            def reward_inference(self, next_observations, rewards):
+                np.testing.assert_array_equal(next_observations, [[1.0, 0.0]] * 3)
+                np.testing.assert_array_equal(rewards, [[1.0]] * 3)
+                self.inference_calls += 1
+                return jax.device_put(np.array([[np.sqrt(2.0), 0.0]], dtype=np.float32))
+
+            def act(self, obs, task):
+                self_test.assertEqual(obs.dtype, np.float32)
+                np.testing.assert_array_equal(obs, [[1.0, 2.0]])
+                np.testing.assert_allclose(task, [[np.sqrt(2.0), 0.0]], rtol=1e-6)
+                self.noise_calls += 1
+                return jax.device_put(np.zeros((1, 2), dtype=np.float32))
+
+        self_test = self
         environments = []
 
         def make_env(name, *, env_only, **kwargs):
@@ -146,4 +184,14 @@ class AntMazeEvaluationTests(unittest.TestCase):
         self.assertEqual([name for name, _ in environments[::2]], list(ANTMAZE_TASKS))
         self.assertEqual([env.resets for _, env in environments[::2]], [[0, None, None]] * 5)
         self.assertEqual([env.resets for _, env in environments[1::2]], [[None]] * 5)
+        self.assertTrue(all(env.closed for _, env in environments))
+
+        environments.clear()
+        jax_agent = FakeJaxAgent()
+        with patch.dict(sys.modules, {"ogbench": ModuleType("ogbench"), "ogbench.utils": utils}):
+            jax_score = evaluate_antmaze_jax(jax_agent, replay, num_episodes=2, num_inference_samples=3)
+        self.assertEqual(jax_score, score)
+        self.assertEqual(jax_agent.noise_calls, 20)
+        self.assertEqual(jax_agent.inference_calls, 5)
+        self.assertEqual([name for name, _ in environments[::2]], list(ANTMAZE_TASKS))
         self.assertTrue(all(env.closed for _, env in environments))

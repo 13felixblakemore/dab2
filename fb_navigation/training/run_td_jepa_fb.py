@@ -8,9 +8,8 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 import numpy as np
-import torch
 
-from fb_navigation.agents.td_jepa_fb import FBConfig, TDJEPAFBAgent
+from fb_navigation.agents.td_jepa_fb_config import FBConfig
 from fb_navigation.evaluation.td_jepa_fb_ogbench import (
     ANTMAZE_DATASET, EVALUATION_EPISODES, INFERENCE_SAMPLES, MAX_EPISODES, evaluate_antmaze, load_replay,
 )
@@ -49,12 +48,16 @@ class RunConfig:
 
 
 def seed_everything(seed):
+    import torch
+
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
 
 
 def rng_state(device):
+    import torch
+
     name, keys, pos, has_gauss, cached_gaussian = np.random.get_state()
     return {
         "python": random.getstate(),
@@ -65,6 +68,8 @@ def rng_state(device):
 
 
 def restore_rng(state, device):
+    import torch
+
     random.setstate(state["python"])
     name, keys, pos, has_gauss, cached_gaussian = state["numpy"]
     np.random.set_state((name, np.asarray(keys, dtype=np.uint32), pos, has_gauss, cached_gaussian))
@@ -74,6 +79,8 @@ def restore_rng(state, device):
 
 
 def save_checkpoint(path, agent, config, dataset_path, next_step):
+    import torch
+
     payload = {
         "format": CHECKPOINT_FORMAT, "config": asdict(config),
         "dataset_path": str(dataset_path.resolve()), "next_step": next_step,
@@ -91,6 +98,10 @@ def save_checkpoint(path, agent, config, dataset_path, next_step):
 
 
 def load_checkpoint(path, device, *, resume=False, compile_losses=False):
+    import torch
+
+    from fb_navigation.agents.td_jepa_fb import TDJEPAFBAgent
+
     saved = torch.load(path, map_location="cpu", weights_only=True)
     if saved.get("format") != CHECKPOINT_FORMAT:
         raise ValueError(f"Expected a {CHECKPOINT_FORMAT} checkpoint")
@@ -120,22 +131,63 @@ def write_report(path, report):
         stream.write("\n")
 
 
-def train(config, dataset_path, device, *, output_dir, resume, compile_losses):
-    if device.type == "cuda" and not torch.cuda.is_available():
-        raise RuntimeError("CUDA is unavailable in this PyTorch environment")
+def prepare_output(output_dir, suffix, resume):
     output_dir.mkdir(parents=True, exist_ok=True)
-    final = output_dir / "checkpoint_final.pt"
+    final = output_dir / f"checkpoint_final{suffix}"
     if resume:
-        checkpoints = sorted(output_dir.glob("checkpoint_step_*.pt"))
-        if not final.exists() and not checkpoints:
-            raise FileNotFoundError(f"No checkpoint to resume in {output_dir}")
+        if final.exists():
+            return final, final
+        checkpoints = sorted(output_dir.glob(f"checkpoint_step_*{suffix}"))
+        if checkpoints:
+            return final, checkpoints[-1]
+        raise FileNotFoundError(f"No checkpoint to resume in {output_dir}")
     elif any(output_dir.iterdir()):
         raise ValueError(f"Output directory must be empty: {output_dir}")
+    return final, None
+
+
+def run_schedule(config, output_dir, final, start, *, update, evaluate, save, block_updates=False):
+    # Benchmarks and checkpoints use the pre-update state at each reference step.
+    step = start
+    while step <= config.num_train_steps:
+        if step > start and step % config.checkpoint_every_steps == 0:
+            save(output_dir / f"checkpoint_step_{step:07d}{final.suffix}", step)
+        if step % config.eval_every_steps == 0:
+            scores = evaluate()
+            path = output_dir / f"evaluation_step_{step:07d}.json"
+            if not path.exists():
+                write_report(path, scores)
+
+        log_step = step % config.log_every_updates == 0
+        updates = 1
+        if block_updates and not log_step:
+            boundary = min(
+                config.num_train_steps + 1,
+                *(step + interval - step % interval for interval in (
+                    config.log_every_updates, config.eval_every_steps, config.checkpoint_every_steps,
+                )),
+            )
+            updates = boundary - step
+        metrics = update(updates)
+        if log_step:
+            print(f"step {step:,}  fb={metrics['fb_loss'].item():.6g}  actor={metrics['actor_loss'].item():.6g}",
+                  flush=True)
+        step += updates
+    save(final, config.num_train_steps + 1)
+
+
+def train(config, dataset_path, device, *, output_dir, resume, compile_losses):
+    import torch
+
+    from fb_navigation.agents.td_jepa_fb import TDJEPAFBAgent
+
+    if device.type == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError("CUDA is unavailable in this PyTorch environment")
+    final, latest = prepare_output(output_dir, ".pt", resume)
 
     replay = load_replay(dataset_path, max_episodes=config.max_episodes)
     torch.set_float32_matmul_precision("high")
     if resume:
-        latest = final if final.exists() else checkpoints[-1]
         agent, saved_config, start, saved_dataset = load_checkpoint(
             latest, device, resume=True, compile_losses=compile_losses,
         )
@@ -153,20 +205,13 @@ def train(config, dataset_path, device, *, output_dir, resume, compile_losses):
         start = 0
         write_report(output_dir / "config.json", asdict(config) | {"dataset_path": str(dataset_path.resolve())})
 
-    # The reference uses inclusive step indices and benchmarks before the update at each milestone.
-    for step in range(start, config.num_train_steps + 1):
-        if step > start and step % config.checkpoint_every_steps == 0:
-            save_checkpoint(output_dir / f"checkpoint_step_{step:07d}.pt", agent, config, dataset_path, step)
-        if step % config.eval_every_steps == 0:
-            scores = benchmark(agent, replay, config)
-            path = output_dir / f"evaluation_step_{step:07d}.json"
-            if not path.exists():
-                write_report(path, scores)
-        metrics = agent.update(replay.sample(config.fb.batch_size, generator=torch.default_generator, device=device))
-        if step % config.log_every_updates == 0:
-            print(f"step {step:,}  fb={metrics['fb_loss'].item():.6g}  actor={metrics['actor_loss'].item():.6g}",
-                  flush=True)
-    save_checkpoint(final, agent, config, dataset_path, config.num_train_steps + 1)
+    run_schedule(
+        config, output_dir, final, start,
+        update=lambda _: agent.update(replay.sample(config.fb.batch_size, generator=torch.default_generator,
+                                                    device=device)),
+        evaluate=lambda: benchmark(agent, replay, config),
+        save=lambda path, step: save_checkpoint(path, agent, config, dataset_path, step),
+    )
 
 
 def arguments(argv=None):
@@ -178,36 +223,52 @@ def arguments(argv=None):
     training.add_argument("--output-dir", type=Path, help="Defaults to the preset output directory plus the seed")
     training.add_argument("--seed", type=int, help="Override the preset seed")
     training.add_argument("--device", default="cuda")
+    training.add_argument("--backend", choices=("torch", "jax"), default="torch")
     training.add_argument("--resume", action="store_true")
-    training.add_argument("--eager", action="store_true", help="Disable PyTorch compilation")
+    training.add_argument("--eager", action="store_true", help="Disable training compilation")
 
     evaluation = commands.add_parser("evaluate")
     evaluation.add_argument("--checkpoint", type=Path, required=True)
     evaluation.add_argument("--dataset-path", type=Path, required=True)
     evaluation.add_argument("--device", default="cuda")
+    evaluation.add_argument("--backend", choices=("torch", "jax"), default="torch")
     evaluation.add_argument("--output", type=Path, help="Write the report to a new JSON file")
     return parser.parse_args(argv)
 
 
 def main(argv=None):
     args = arguments(argv)
-    device = torch.device(args.device)
     if args.command == "train":
         values = json.loads(args.config.read_text(encoding="utf-8-sig"))
         if args.seed is not None:
             values["seed"] = args.seed
         config = RunConfig.from_dict(values)
-        output_dir = args.output_dir or (Path(config.output_dir) / f"seed_{config.seed}")
-        train(
-            config, args.dataset_path, device, output_dir=output_dir, resume=args.resume,
-            compile_losses=not args.eager,
-        )
+        root = Path(config.output_dir)
+        if args.backend == "jax":
+            from fb_navigation.training.run_td_jepa_fb_jax import train_jax
+
+            output_dir = args.output_dir or (root / "jax" / f"seed_{config.seed}")
+            train_jax(config, args.dataset_path, args.device, output_dir=output_dir, resume=args.resume,
+                      compile_updates=not args.eager)
+        else:
+            import torch
+
+            output_dir = args.output_dir or (root / f"seed_{config.seed}")
+            train(config, args.dataset_path, torch.device(args.device), output_dir=output_dir,
+                  resume=args.resume, compile_losses=not args.eager)
     else:
-        agent, config, _, _ = load_checkpoint(args.checkpoint, device)
-        torch.set_float32_matmul_precision("high")
-        seed_everything(config.seed)
-        replay = load_replay(args.dataset_path, max_episodes=config.max_episodes)
-        report = benchmark(agent, replay, config)
+        if args.backend == "jax":
+            from fb_navigation.training.run_td_jepa_fb_jax import evaluate_jax
+
+            report = evaluate_jax(args.checkpoint, args.dataset_path, args.device)
+        else:
+            import torch
+
+            agent, config, _, _ = load_checkpoint(args.checkpoint, torch.device(args.device))
+            torch.set_float32_matmul_precision("high")
+            seed_everything(config.seed)
+            replay = load_replay(args.dataset_path, max_episodes=config.max_episodes)
+            report = benchmark(agent, replay, config)
         if args.output:
             write_report(args.output, report)
         print(json.dumps(report, indent=2))
