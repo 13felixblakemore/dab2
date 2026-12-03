@@ -3,6 +3,7 @@
   <component name="ProjectModuleManager">
     <modules>
       <module fileurl="file://$PROJECT_DIR$/.idea/dab2.iml" filepath="$PROJECT_DIR$/.idea/dab2.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/td_jepa.iml" filepath="$PROJECT_DIR$/.idea/td_jepa.iml" />
     </modules>
   </component>
 </project>

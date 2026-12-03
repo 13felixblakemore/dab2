@@ -6,10 +6,6 @@ import matplotlib.pyplot as plt
 import fb_navigation.environments.adjustable_four_rooms
 from fb_navigation.environments.continuous_four_rooms import visualize_environment
 
-def choose_bottlenecks(mean_dab):
-    print(mean_dab.shape)
-
-
 def add_peak_threshold_arguments(parser):
     def threshold(value):
         value = float(value)

@@ -1,0 +1,14 @@
+{
+  "previous_dataset_max_abs_score_difference": 6.938893903907228e-18,
+  "previous_dataset_peaks_identical": true,
+  "compared_cells": 1424,
+  "mean_absolute_dab_difference": 0.025196883227807682,
+  "max_absolute_dab_difference": 0.1887756137320214,
+  "common_peak_cells": 0,
+  "dataset_peak_count": 5,
+  "uniform_peak_count": 3,
+  "dataset_reference_mass_on_grid": 1.0,
+  "dataset_max_cell_mass": 0.005549,
+  "dataset_median_occupied_cell_mass": 0.000429,
+  "uniform_cell_mass": 0.0007022471910112359
+}

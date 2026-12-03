@@ -1,0 +1,12 @@
+{
+  "checkpoint": "checkpoint_final.pkl",
+  "updates": 1000001,
+  "pair_count": 160,
+  "repeats": 4,
+  "horizon": 1000,
+  "seed": 3917,
+  "physics_workers": 4,
+  "elapsed_seconds": 342.5,
+  "criterion": "First entry on each OGBench control step into the goal cell. Only cells reached strictly before goal entry are saved. Observation and physics stepping match the original AntMaze environment; stochastic action draws and trajectories are shared across discount scorings.",
+  "action_conditioning": "B of the exact goal replay observation used in the learned DAB run"
+}

@@ -1,0 +1,98 @@
+{
+  "checkpoint": "checkpoint_final.pkl",
+  "checkpoint_sha256": "f88d6e4dc1585006a79e2a2a337e1702a1bf91b7c2c3d30ca1d698057e97505d",
+  "optimizer_updates": 1000001,
+  "seed": 3917,
+  "dataset": "antmaze-medium-navigate-v0",
+  "replay_file_sha256": "d9e72e4380443cbbcdee4e02863a1d869b670d9b1686915345fc8bc78349662e",
+  "replay_transitions": 1000000,
+  "gamma": 0.99,
+  "max_replay_episodes": 1000,
+  "pairs": 160,
+  "grid_shape": [
+    18,
+    18
+  ],
+  "free_cells": 234,
+  "sampled_cells": 232,
+  "scored_cells": 232,
+  "zero_filled_free_cells": 2,
+  "fine_grid_pairs_reused": 160,
+  "num_candidate_poses": 1385,
+  "candidate_poses_per_cell": 6,
+  "action_samples": 4,
+  "ensemble_heads": 2,
+  "destination_embeddings_sampled": 55946,
+  "destination_sample_cap": 256,
+  "eligible_pair_pose_trials": 219680,
+  "stable_fraction": 0.997405316824472,
+  "plausible_fraction": 0.6825018208302986,
+  "negative_first_hit_among_stable": 0.3971977545525079,
+  "above_one_first_hit_among_stable": 0.014855552005841814,
+  "peak_radius_in_cells": 2,
+  "peak_min_stable_coverage": 0.5,
+  "top_peaks": [
+    {
+      "rank": 1,
+      "row": 7,
+      "col": 10,
+      "x": 12.0,
+      "y": 7.999999999999999,
+      "dab": 0.4005111584640625,
+      "stable_coverage": 0.9822222222222222,
+      "plausible_coverage": 0.40555555555555556
+    },
+    {
+      "rank": 2,
+      "row": 7,
+      "col": 6,
+      "x": 6.666666666666666,
+      "y": 7.999999999999999,
+      "dab": 0.3259780557758283,
+      "stable_coverage": 0.9870967741935484,
+      "plausible_coverage": 0.44623655913978494
+    },
+    {
+      "rank": 3,
+      "row": 11,
+      "col": 16,
+      "x": 20.0,
+      "y": 13.333333333333332,
+      "dab": 0.1821270459574335,
+      "stable_coverage": 0.9989247311827957,
+      "plausible_coverage": 0.5053763440860215
+    },
+    {
+      "rank": 4,
+      "row": 15,
+      "col": 1,
+      "x": -1.1102230246251565e-16,
+      "y": 18.666666666666664,
+      "dab": 0.09711490311691542,
+      "stable_coverage": 0.9968553459119497,
+      "plausible_coverage": 0.5534591194968553
+    },
+    {
+      "rank": 5,
+      "row": 4,
+      "col": 16,
+      "x": 20.0,
+      "y": 3.9999999999999996,
+      "dab": 0.07561281634531507,
+      "stable_coverage": 0.9968354430379747,
+      "plausible_coverage": 0.47468354430379744
+    },
+    {
+      "rank": 6,
+      "row": 1,
+      "col": 16,
+      "x": 20.0,
+      "y": -1.1102230246251565e-16,
+      "dab": 0.05728811956840843,
+      "stable_coverage": 1.0,
+      "plausible_coverage": 0.5267094017094017
+    }
+  ],
+  "method": "Mass of each XY region C uses gamma times the learned next-state occupancy, integrated against the empirical next-observation replay distribution, plus 1 when the origin is in C. Each goal policy uses z from its sampled replay goal embedding. The existing DAB renewal formula uses representative full-state poses for the region-entry terms. Candidate regions containing the origin or goal are excluded for that pair. Region entrance poses can differ from these representatives, so this is an approximate spatial DAB, not simulator ground truth. Unscored free cells are set to zero in the DAB map; coverage and the scored-cell mask preserve missingness. The display fills empty free cells only; walls stay masked.",
+  "elapsed_seconds": 106.9
+}

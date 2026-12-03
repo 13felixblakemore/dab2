@@ -1,0 +1,69 @@
+{
+  "replay_pair_peaks": 5,
+  "uniform_pair_peaks": 5,
+  "shared_exact_peaks": 4,
+  "uniform_top_peaks": [
+    {
+      "x": 4.0,
+      "y": 7.84,
+      "dab": 0.19353919032823458
+    },
+    {
+      "x": 11.68,
+      "y": 7.84,
+      "dab": 0.17826560575750133
+    },
+    {
+      "x": 0.15999999999999992,
+      "y": 20.32,
+      "dab": 0.14426129657682388
+    },
+    {
+      "x": 18.88,
+      "y": 12.639999999999999,
+      "dab": 0.11113104574343971
+    },
+    {
+      "x": 19.839999999999996,
+      "y": 19.839999999999996,
+      "dab": 0.07477701539303724
+    }
+  ],
+  "original_corner_cells": [
+    {
+      "previous_rank": 4,
+      "x": 0.15999999999999992,
+      "y": 20.32,
+      "replay_pair_dab": 0.08199858017104172,
+      "uniform_pair_dab": 0.14426129657682388,
+      "is_exact_uniform_peak": true,
+      "nearby_uniform_peaks": [
+        {
+          "x": 0.15999999999999992,
+          "y": 20.32,
+          "dab": 0.14426129657682388
+        }
+      ],
+      "old_starts_within_four_units": 7,
+      "new_starts_within_four_units": 11
+    },
+    {
+      "previous_rank": 5,
+      "x": 19.839999999999996,
+      "y": 20.32,
+      "replay_pair_dab": 0.061146000940777254,
+      "uniform_pair_dab": 0.06720556377627798,
+      "is_exact_uniform_peak": false,
+      "nearby_uniform_peaks": [
+        {
+          "x": 19.839999999999996,
+          "y": 19.839999999999996,
+          "dab": 0.07477701539303724
+        }
+      ],
+      "old_starts_within_four_units": 11,
+      "new_starts_within_four_units": 8
+    }
+  ],
+  "mean_absolute_difference": 0.011405393959695522
+}

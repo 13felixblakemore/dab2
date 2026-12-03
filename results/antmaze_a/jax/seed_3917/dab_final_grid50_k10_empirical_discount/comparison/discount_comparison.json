@@ -1,0 +1,223 @@
+{
+  "rollouts_file": "results\\antmaze_a\\jax\\seed_3917\\dab_final_grid50_k10_empirical_discount\\rollouts.npz",
+  "repeats": 4,
+  "pairs": 160,
+  "rollout_count": 640,
+  "goal_reached_rollouts": 299,
+  "horizon": 1000,
+  "grid_shape": [
+    50,
+    50
+  ],
+  "peak_radius_in_cells": 10,
+  "corner_radius": 2.0,
+  "scored_cells": 1424,
+  "empirical_peaks": {
+    "0.99": [
+      {
+        "gamma": 0.99,
+        "rank": 1,
+        "row": 19,
+        "col": 21,
+        "x": 8.32,
+        "y": 7.359999999999999,
+        "hits_before_goal": 133,
+        "eligible_rollouts": 636,
+        "median_hit_step": 77.0,
+        "dab": 0.09065712303269373
+      },
+      {
+        "gamma": 0.99,
+        "rank": 2,
+        "row": 44,
+        "col": 22,
+        "x": 8.799999999999999,
+        "y": 19.36,
+        "hits_before_goal": 27,
+        "eligible_rollouts": 640,
+        "median_hit_step": 17.0,
+        "dab": 0.027582983033725816
+      }
+    ],
+    "0.995": [
+      {
+        "gamma": 0.995,
+        "rank": 1,
+        "row": 19,
+        "col": 21,
+        "x": 8.32,
+        "y": 7.359999999999999,
+        "hits_before_goal": 133,
+        "eligible_rollouts": 636,
+        "median_hit_step": 77.0,
+        "dab": 0.12681954203795043
+      }
+    ]
+  },
+  "learned_peaks": [
+    {
+      "row": 20,
+      "col": 28,
+      "x": 11.68,
+      "y": 7.84,
+      "hits_before_goal": 88,
+      "eligible_rollouts": 628,
+      "median_hit_step": 88.0,
+      "learned_rank": 1,
+      "at_discount": {
+        "0.99": {
+          "dab": 0.05876004648340964,
+          "exact_empirical_peak": false,
+          "nearby_empirical_peaks": []
+        },
+        "0.995": {
+          "dab": 0.08060285971502756,
+          "exact_empirical_peak": false,
+          "nearby_empirical_peaks": []
+        }
+      },
+      "dab_increase": 0.021842813231617922
+    },
+    {
+      "row": 20,
+      "col": 12,
+      "x": 4.0,
+      "y": 7.84,
+      "hits_before_goal": 55,
+      "eligible_rollouts": 628,
+      "median_hit_step": 143.0,
+      "learned_rank": 2,
+      "at_discount": {
+        "0.99": {
+          "dab": 0.02467075691650204,
+          "exact_empirical_peak": false,
+          "nearby_empirical_peaks": []
+        },
+        "0.995": {
+          "dab": 0.04142053193882367,
+          "exact_empirical_peak": false,
+          "nearby_empirical_peaks": []
+        }
+      },
+      "dab_increase": 0.01674977502232163
+    },
+    {
+      "row": 30,
+      "col": 43,
+      "x": 18.88,
+      "y": 12.639999999999999,
+      "hits_before_goal": 50,
+      "eligible_rollouts": 640,
+      "median_hit_step": 192.0,
+      "learned_rank": 3,
+      "at_discount": {
+        "0.99": {
+          "dab": 0.02202181240865039,
+          "exact_empirical_peak": false,
+          "nearby_empirical_peaks": []
+        },
+        "0.995": {
+          "dab": 0.03585841020554055,
+          "exact_empirical_peak": false,
+          "nearby_empirical_peaks": []
+        }
+      },
+      "dab_increase": 0.01383659779689016
+    },
+    {
+      "row": 46,
+      "col": 4,
+      "x": 0.15999999999999992,
+      "y": 20.32,
+      "hits_before_goal": 17,
+      "eligible_rollouts": 632,
+      "median_hit_step": 211.0,
+      "learned_rank": 4,
+      "at_discount": {
+        "0.99": {
+          "dab": 0.008574963287159626,
+          "exact_empirical_peak": false,
+          "nearby_empirical_peaks": []
+        },
+        "0.995": {
+          "dab": 0.01279750022458845,
+          "exact_empirical_peak": false,
+          "nearby_empirical_peaks": []
+        }
+      },
+      "dab_increase": 0.0042225369374288245
+    },
+    {
+      "row": 46,
+      "col": 45,
+      "x": 19.839999999999996,
+      "y": 20.32,
+      "hits_before_goal": 18,
+      "eligible_rollouts": 636,
+      "median_hit_step": 191.0,
+      "learned_rank": 5,
+      "at_discount": {
+        "0.99": {
+          "dab": 0.01079622867332052,
+          "exact_empirical_peak": false,
+          "nearby_empirical_peaks": []
+        },
+        "0.995": {
+          "dab": 0.014164518952054325,
+          "exact_empirical_peak": false,
+          "nearby_empirical_peaks": []
+        }
+      },
+      "dab_increase": 0.0033682902787338046
+    }
+  ],
+  "corners": [
+    {
+      "row": 46,
+      "col": 4,
+      "x": 0.15999999999999992,
+      "y": 20.32,
+      "hits_before_goal": 17,
+      "eligible_rollouts": 632,
+      "median_hit_step": 211.0,
+      "learned_rank": 4,
+      "at_discount": {
+        "0.99": {
+          "dab": 0.008574963287159626,
+          "exact_empirical_peak": false,
+          "nearby_empirical_peaks": []
+        },
+        "0.995": {
+          "dab": 0.01279750022458845,
+          "exact_empirical_peak": false,
+          "nearby_empirical_peaks": []
+        }
+      },
+      "dab_increase": 0.0042225369374288245
+    },
+    {
+      "row": 46,
+      "col": 45,
+      "x": 19.839999999999996,
+      "y": 20.32,
+      "hits_before_goal": 18,
+      "eligible_rollouts": 636,
+      "median_hit_step": 191.0,
+      "learned_rank": 5,
+      "at_discount": {
+        "0.99": {
+          "dab": 0.01079622867332052,
+          "exact_empirical_peak": false,
+          "nearby_empirical_peaks": []
+        },
+        "0.995": {
+          "dab": 0.014164518952054325,
+          "exact_empirical_peak": false,
+          "nearby_empirical_peaks": []
+        }
+      },
+      "dab_increase": 0.0033682902787338046
+    }
+  ],
+  "method": "For each candidate, average gamma raised to the first positive entry step over eligible rollouts. Only visits strictly before the goal's first cell entry count. Goal misses can contribute visits before the horizon. The sampled start and goal cells are excluded for each pair. Free cells without learned replay support are zero-filled and excluded from peak detection."
+}

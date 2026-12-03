@@ -145,3 +145,20 @@ python -m fb_navigation.training.run_td_jepa_fb evaluate \
 The JAX path places the training replay arrays on the selected device and compiles replay sampling, FB Adam, actor and flow Adam, and target EMA into one update loop. It can run blocks of updates between log, checkpoint, and evaluation boundaries. The benchmark shares task resets, reward relabeling, rollout, and scoring code between the backends. Architecture, losses, and update order are the same. The same seed does not generate identical initial parameters, replay rows, or Gaussian draws across the different random number generators. Floating-point kernels can also differ.
 
 CPU comparisons exercise identical weights and supplied stochastic draws for all five model outputs, loss and gradient terms, and a complete compiled Adam and target update. Separate tests check JIT replay block ordering, checkpoint restore, and the two adapters' results on the same mocked AntMaze episodes. GPU compilation, end-to-end simulator evaluation, throughput, and benchmark success have yet to be measured with JAX.
+
+## Reference measure for AntMaze DAB
+
+The FB dot product estimates a successor **density** relative to the empirical next-observation replay marginal. For a grid cell C, the dataset-weighted diagnostic integrates that density by multiplying the cell's mean B embedding by the fraction of all replay next observations in C. The full replay count stays in the denominator, including states outside the scored grid. The previous AntMaze TD-JEPA DAB maps already used this weighting.
+
+The diagnostic runs separately from training and the original DAB pipeline. It converts the learned next-state occupancy to current-inclusive mass before using the existing first-hitting formula. Different full states can enter the same spatial cell with different poses, so the map remains a representative-state approximation. Start–goal sampling and destination reference weighting are separate choices.
+
+```bash
+python -m fb_navigation.diagnostics.td_jepa_fb_dab \
+  --checkpoint "$RUN/checkpoint_final.pkl" --dataset-path "$REPLAY" \
+  --output-dir "$RUN/dab_grid50_k10_reference" \
+  --grid-size 50 --k 10 --reference-measure dataset
+```
+
+Add `--sampling-archive "$RUN/dab_final_grid50_k10/first_hitting_results.npz"` to reuse the exact replay rows from the earlier map. The archive's summary must identify the same raw replay file by SHA-256. Repeat the flag as `--reference-measure uniform-cells` to also render an equal-cell control from the same model queries. This control deliberately leaves F and B fixed and redistributes destination weights across replay-supported cells. Preserving the original successor measure under a change of reference would require changing the density by the corresponding importance ratio. The outputs record the actual cell weights and a mask that separates measured cells from zero-filled cells.
+
+To change the endpoint distribution alone, use `--pair-sampling uniform-cells --reference-measure dataset`. This draws distinct start and goal cells uniformly from cells with replay origins and next-state support, then draws a full replay pose uniformly within each selected cell. With `--sampling-archive`, the candidate poses and destination embedding samples are reused and only the start–goal pairs are redrawn.

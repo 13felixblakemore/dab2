@@ -1,0 +1,215 @@
+{
+  "dataset": "antmaze-medium-navigate-v0",
+  "episodes_per_task": 10,
+  "inference_samples_per_task": 10000,
+  "environment_seed": 0,
+  "success_rate": 0.0,
+  "reward_mean": -1000.0,
+  "tasks": {
+    "antmaze-medium-navigate-singletask-task1-v0": {
+      "reward": [
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0
+      ],
+      "length": [
+        1000,
+        1000,
+        1000,
+        1000,
+        1000,
+        1000,
+        1000,
+        1000,
+        1000,
+        1000
+      ],
+      "success": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "success_rate": 0.0,
+      "reward_mean": -1000.0,
+      "inference_nonzero_rewards": 87
+    },
+    "antmaze-medium-navigate-singletask-task2-v0": {
+      "reward": [
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0
+      ],
+      "length": [
+        1000,
+        1000,
+        1000,
+        1000,
+        1000,
+        1000,
+        1000,
+        1000,
+        1000,
+        1000
+      ],
+      "success": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "success_rate": 0.0,
+      "reward_mean": -1000.0,
+      "inference_nonzero_rewards": 81
+    },
+    "antmaze-medium-navigate-singletask-task3-v0": {
+      "reward": [
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0
+      ],
+      "length": [
+        1000,
+        1000,
+        1000,
+        1000,
+        1000,
+        1000,
+        1000,
+        1000,
+        1000,
+        1000
+      ],
+      "success": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "success_rate": 0.0,
+      "reward_mean": -1000.0,
+      "inference_nonzero_rewards": 67
+    },
+    "antmaze-medium-navigate-singletask-task4-v0": {
+      "reward": [
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0
+      ],
+      "length": [
+        1000,
+        1000,
+        1000,
+        1000,
+        1000,
+        1000,
+        1000,
+        1000,
+        1000,
+        1000
+      ],
+      "success": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "success_rate": 0.0,
+      "reward_mean": -1000.0,
+      "inference_nonzero_rewards": 90
+    },
+    "antmaze-medium-navigate-singletask-task5-v0": {
+      "reward": [
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0,
+        -1000.0
+      ],
+      "length": [
+        1000,
+        1000,
+        1000,
+        1000,
+        1000,
+        1000,
+        1000,
+        1000,
+        1000,
+        1000
+      ],
+      "success": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "success_rate": 0.0,
+      "reward_mean": -1000.0,
+      "inference_nonzero_rewards": 73
+    }
+  }
+}

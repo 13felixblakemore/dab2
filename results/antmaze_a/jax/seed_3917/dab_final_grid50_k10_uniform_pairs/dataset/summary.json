@@ -1,0 +1,58 @@
+{
+  "checkpoint": "checkpoint_final.pkl",
+  "checkpoint_sha256": "f88d6e4dc1585006a79e2a2a337e1702a1bf91b7c2c3d30ca1d698057e97505d",
+  "optimizer_updates": 1000001,
+  "dataset": "antmaze-medium-navigate-v0",
+  "replay_file_sha256": "d9e72e4380443cbbcdee4e02863a1d869b670d9b1686915345fc8bc78349662e",
+  "replay_transitions": 1000000,
+  "seed": 3917,
+  "pairs": 160,
+  "grid_shape": [
+    50,
+    50
+  ],
+  "candidate_poses": 5563,
+  "pair_sampling": "uniform-cells",
+  "sampling_archive": "results\\antmaze_a\\jax\\seed_3917\\dab_final_grid50_k10_reference\\dataset\\first_hitting_results.npz",
+  "action_samples": 4,
+  "gamma": 0.99,
+  "peak_min_stable_coverage": 0.5,
+  "method": "Discounted next-state occupancy mass is integrated over each cell and converted to current-inclusive mass by adding the origin-cell indicator. The original DAB formula uses representative replay poses; its aggregated results approximate spatial first hits.",
+  "reference_measure": "dataset",
+  "reference_mass_on_grid": 1.0,
+  "peak_radius_in_cells": 10,
+  "scored_cells": 1424,
+  "zero_filled_free_cells": 386,
+  "eligible_pair_pose_trials": 888838,
+  "stable_fraction": 0.9999516222303727,
+  "plausible_fraction": 0.8668632529212298,
+  "peak_count": 5,
+  "top_peaks": [
+    {
+      "x": 4.0,
+      "y": 7.84,
+      "dab": 0.19353919032823458
+    },
+    {
+      "x": 11.68,
+      "y": 7.84,
+      "dab": 0.17826560575750133
+    },
+    {
+      "x": 0.15999999999999992,
+      "y": 20.32,
+      "dab": 0.14426129657682388
+    },
+    {
+      "x": 18.88,
+      "y": 12.639999999999999,
+      "dab": 0.11113104574343971
+    },
+    {
+      "x": 19.839999999999996,
+      "y": 19.839999999999996,
+      "dab": 0.07477701539303724
+    }
+  ],
+  "interpretation": "Cell-average B weighted by the empirical next-state replay mass. The learned density is relative to this replay distribution."
+}

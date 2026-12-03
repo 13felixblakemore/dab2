@@ -26,13 +26,8 @@ SOURCE_FILES = {'forward_backward.py': 'fb_navigation/agents/forward_backward.py
  'compare_bottleneck_policies.py': 'fb_navigation/diagnostics/bottleneck_policies.py',
  'compare_navigation_stages.py': 'fb_navigation/diagnostics/compare_navigation_stages.py',
  'control_bfs_bottlenecks.py': 'fb_navigation/diagnostics/control_bfs_bottlenecks.py',
- 'diagnose_continuous_maze.py': 'fb_navigation/diagnostics/diagnose_continuous_maze.py',
  'diagnose_fb_walls.py': 'fb_navigation/diagnostics/diagnose_fb_walls.py',
  'estimate_fb_bottlenecks_jax.py': 'fb_navigation/diagnostics/estimate_fb_bottlenecks_jax.py',
- 'investigate_doorway_decline.py': 'fb_navigation/diagnostics/investigate_doorway_decline.py',
- 'sweep_fb_temperature.py': 'fb_navigation/diagnostics/sweep_fb_temperature.py',
- 'track_doorway_advantages.py': 'fb_navigation/diagnostics/track_doorway_advantages.py',
- 'diagnose_implicit_reward_traps_20261106.py': 'fb_navigation/diagnostics/learned_rewards.py',
  'paths.py': 'fb_navigation/paths.py'}
 
 def source_path(name):

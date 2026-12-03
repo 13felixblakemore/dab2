@@ -15,6 +15,15 @@ epoch_*.tmp
 # Generated option evaluation archives
 /results/options/**/option_success.npz
 
+# Generated OGBench AntMaze and TD-JEPA run outputs
+/results/antmaze_*/
+!/results/antmaze_a/
+!/results/antmaze_a/**/*.pkl
+!/results/antmaze_a/**/*.pt
+/results/dab/antmaze/
+/results/dab/antmaze_*/
+/results/td_jepa_fb/
+
 # Regenerable Python/editor caches
 __pycache__/
 *.py[cod]

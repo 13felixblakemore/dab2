@@ -37,7 +37,9 @@ from choose_bottlenecks import add_peak_threshold_arguments, find_local_maxima
 from dab_first_hitting import compute_density_terms, evaluate_first_hitting, nanmean_no_warning
 from evaluate_ogbench_options import add_option_arguments, evaluate_options
 from fb_navigation.agents.forward_backward_jax import RadialBasisFunction2D
-from fb_navigation.ogbench import OGBenchMazeFB, maze_geometry, normalize_ant_observations, save_checkpoint
+from fb_navigation.ogbench import (
+    OGBenchMazeFB, maze_geometry, normalize_ant_observations, sample_ant_states, sample_pairs, save_checkpoint,
+)
 
 
 POINTMAZE_DATASETS = tuple(
@@ -389,13 +391,6 @@ def plot_bottlenecks(path, dataset, k, min_coverage, x, y, free, dab, coverage, 
     plt.close(fig)
 
 
-def sample_pairs(rng, size, pairs):
-    starts = rng.integers(size, size=pairs)
-    goals = rng.integers(size - 1, size=pairs)
-    goals += goals >= starts
-    return starts, goals
-
-
 def plot_successor_measures(path, x, y, free, measures, starts, goals, cells):
     """Plot the learned successor density from a start under each goal policy."""
     fig, axes = plt.subplots(2, 4, figsize=(15, 8), layout="constrained")
@@ -418,29 +413,6 @@ def plot_successor_measures(path, x, y, free, measures, starts, goals, cells):
     fig.supxlabel("White circle = start    Red star = goal    Color = learned successor density")
     fig.savefig(path, dpi=180)
     plt.close(fig)
-
-
-def sample_ant_states(observations, x, y, free, rng, per_cell, pairs):
-    # Keep only replay positions that fall inside a free projection cell.
-    dx, dy = x[0, 1] - x[0, 0], y[1, 0] - y[0, 0]
-    col = np.floor((observations[:, 0] - (x[0, 0] - dx / 2)) / dx).astype(np.intp)
-    row = np.floor((observations[:, 1] - (y[0, 0] - dy / 2)) / dy).astype(np.intp)
-    indices = np.flatnonzero((0 <= row) & (row < x.shape[0]) & (0 <= col) & (col < x.shape[1]))
-    indices = indices[free[row[indices], col[indices]]]
-    if len(indices) < 2:
-        raise ValueError("AntMaze DAB requires at least two replay states in free grid cells")
-    starts, goals = sample_pairs(rng, len(indices), pairs)
-
-    # Shuffle before grouping so the first few rows of each cell form a
-    # seeded sample without replacement even in a large replay dataset.
-    shuffled = rng.permutation(indices)
-    cells = row[shuffled] * x.shape[1] + col[shuffled]
-    order = np.argsort(cells, kind="stable")
-    cells = cells[order]
-    offsets = np.arange(len(cells))
-    first_in_cell = np.r_[True, cells[1:] != cells[:-1]]
-    keep = offsets - np.maximum.accumulate(np.where(first_in_cell, offsets, 0)) < per_cell
-    return shuffled[order[keep]], cells[keep], indices[starts], indices[goals]
 
 
 def project_ant_hits(hits, cells, shape):
