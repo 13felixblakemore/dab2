@@ -1,0 +1,9 @@
+{
+  "dataset": "antmaze-medium-navigate-v0",
+  "output_dir": "results/td_jepa_fb/antmaze_a",
+  "seed": 3917,
+  "fb": {
+    "lr_b": 0.0001,
+    "ortho_coef": 100
+  }
+}

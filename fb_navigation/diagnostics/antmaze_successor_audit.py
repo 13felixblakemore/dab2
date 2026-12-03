@@ -16,7 +16,7 @@ from ogbench.utils import load_dataset
 
 from dab_first_hitting import compute_density_terms, evaluate_first_hitting
 from evaluate_ogbench_options import make_policy
-from run_ogbench_fb_pipeline import OGBenchMazeFB, maze_geometry, normalize_ant_observations
+from fb_navigation.ogbench import OGBenchMazeFB, maze_geometry, normalize_ant_observations
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt

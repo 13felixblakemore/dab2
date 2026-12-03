@@ -15,7 +15,7 @@ from ogbench.utils import load_dataset
 from dab_first_hitting import compute_density_terms, evaluate_first_hitting
 from fb_navigation.agents.forward_backward_jax import BackwardNet
 from fb_navigation.diagnostics.antmaze_successor_audit import forward_policy, grid_cells, simulate
-from run_ogbench_fb_pipeline import OGBenchMazeFB, maze_geometry, normalize_ant_observations, save_checkpoint
+from fb_navigation.ogbench import OGBenchMazeFB, maze_geometry, normalize_ant_observations, save_checkpoint
 
 import matplotlib.pyplot as plt
 from matplotlib.ticker import MaxNLocator
@@ -38,7 +38,11 @@ class GoalAblationFB(OGBenchMazeFB):
         self.config["mode"] = mode
         if mode != "full_cauchy":
             _, _, backward_key = jax.random.split(jax.random.PRNGKey(config.get("seed", 0)), 3)
-            dimensions = (2, self.embed_dim, self.config["hidden_dim"], self.config["num_layers"])
+            dimensions = (
+                2, self.embed_dim,
+                self.config.get("backward_hidden_dim", self.config["hidden_dim"]),
+                self.config.get("backward_num_layers", self.config["num_layers"]),
+            )
             self.backward_network = XYBackwardNet(*dimensions, backward_key, activation=self._hidden_activation)
             self.backward_target_network = XYBackwardNet(*dimensions, backward_key, activation=self._hidden_activation)
             params = dict(self.state["params"], b=self.backward_network.params)

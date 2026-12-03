@@ -1,4 +1,5 @@
 """Goal-terminated training and checkpoint compatibility."""
+import json
 from pathlib import Path
 import pickle
 import tempfile
@@ -242,10 +243,44 @@ class ContinuingLearnerTests(unittest.TestCase):
 
 
 class ContinuousActorTests(unittest.TestCase):
+    def test_ogbench_network_sizes_from_preset_and_cli_survive_checkpoint(self):
+        from fb_navigation.ogbench import OGBenchMazeFB
+        from run_ogbench_fb_pipeline import arguments, train
+
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            preset = output / "preset.json"
+            preset.write_text(json.dumps({
+                "output_dir": directory, "hidden_dim": 9, "num_layers": 2,
+                "forward_hidden_dim": 7, "forward_num_layers": 1,
+                "backward_hidden_dim": None, "backward_num_layers": 3,
+                "embed_dim": 3, "updates": 1, "batch_size": 2, "continuous_action_samples": 2,
+            }), encoding="utf-8")
+            args = arguments([f"@{preset}", "--forward-num-layers", "0"])
+            observations = np.array([[0.0, 0.0], [0.5, 0.5]], dtype=np.float32)
+            dataset = {
+                "observations": observations, "next_observations": observations[::-1],
+                "actions": np.zeros_like(observations),
+            }
+            model = train(args, dataset, 1.0, np.zeros(2), 1.0, None, {})
+            restored = OGBenchMazeFB.from_checkpoint(output / "fb_checkpoint.pkl")
+
+        expected_shapes = {
+            "f": [(7, 7), (7, 3)],
+            "b": [(2, 9), (9, 9), (9, 9), (9, 9), (9, 3)],
+        }
+        for network in (model, restored):
+            for group in ("params", "target"):
+                for direction, shapes in expected_shapes.items():
+                    layers = network.state[group][direction]
+                    self.assertEqual([layer["weight"].shape for layer in layers], shapes)
+        self.assertEqual(restored.config, model.config)
+        np.testing.assert_array_equal(restored.embed_B(observations), model.embed_B(observations))
+
     def test_actor_training_density_rollout_and_checkpoint_skip_action_proposals(self):
         from dab_first_hitting import compute_density_terms
         from evaluate_ogbench_options import make_policy
-        from run_ogbench_fb_pipeline import OGBenchMazeFB
+        from fb_navigation.ogbench import OGBenchMazeFB
 
         model = OGBenchMazeFB(
             obs_dim=29, n_actions=None, embed_dim=4, hidden_dim=8, num_layers=0,

@@ -14,7 +14,7 @@ from ogbench.utils import load_dataset
 
 from fb_navigation.agents.forward_backward_jax import FBLearner, _adam
 from fb_navigation.diagnostics.antmaze_successor_audit import grid_cells, simulate
-from run_ogbench_fb_pipeline import OGBenchMazeFB, maze_geometry, normalize_ant_observations
+from fb_navigation.ogbench import OGBenchMazeFB, maze_geometry, normalize_ant_observations
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt

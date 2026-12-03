@@ -276,7 +276,20 @@ class FBLearner:
                  lr_schedule="constant", lr_warmup_steps=0, lr_end_factor=0.1,
                  lr_schedule_steps=None, continuous_policy="sampled", actor_hidden_dim=256,
                  actor_num_layers=2, actor_learning_rate=None, actor_bc_coef=1.0,
-                 actor_search_steps=0, actor_search_radius=0.2):
+                 actor_search_steps=0, actor_search_radius=0.2,
+                 forward_hidden_dim=None, forward_num_layers=None,
+                 backward_hidden_dim=None, backward_num_layers=None):
+        architecture_overrides = {}
+        for name, value, minimum in (
+            ("forward_hidden_dim", forward_hidden_dim, 1),
+            ("forward_num_layers", forward_num_layers, 0),
+            ("backward_hidden_dim", backward_hidden_dim, 1),
+            ("backward_num_layers", backward_num_layers, 0),
+        ):
+            if value is not None:
+                if type(value) is not int or value < minimum:
+                    raise ValueError(f"{name} must be an integer >= {minimum}")
+                architecture_overrides[name] = value
         if action_space not in ("discrete", "continuous"):
             raise ValueError("action_space must be 'discrete' or 'continuous'")
         activations = {"relu": jax.nn.relu, "gelu": jax.nn.gelu}
@@ -371,7 +384,8 @@ class FBLearner:
                            adam_beta1=adam_beta1, adam_beta2=adam_beta2, adam_eps=adam_eps,
                            cauchy_scale=cauchy_scale, activation=activation,
                            lr_schedule=lr_schedule, lr_warmup_steps=lr_warmup_steps,
-                           lr_end_factor=lr_end_factor, lr_schedule_steps=lr_schedule_steps)
+                           lr_end_factor=lr_end_factor, lr_schedule_steps=lr_schedule_steps,
+                           **architecture_overrides)
         if self.continuous:
             self.config.update(action_space=action_space, action_limit=action_limit,
                                continuous_action_samples=continuous_action_samples)
@@ -390,26 +404,34 @@ class FBLearner:
                                              featuriser.dim, featuriser.sigma, self.device)
         self.featuriser = featuriser if featuriser is not None else IdentityFeaturiser()
         self.feature_size = obs_dim if featuriser is None else featuriser.dim**2
+        forward_dimensions = (
+            self.config.get("forward_hidden_dim", hidden_dim),
+            self.config.get("forward_num_layers", num_layers),
+        )
+        backward_dimensions = (
+            self.config.get("backward_hidden_dim", hidden_dim),
+            self.config.get("backward_num_layers", num_layers),
+        )
         with jax.default_device(self.device):
             key, fkey, bkey = jax.random.split(jax.random.PRNGKey(seed), 3)
             if self.continuous:
                 self.forward_network = ContinuousForwardNet(
-                    self.feature_size, embed_dim, hidden_dim, num_layers, action_limit, fkey, action_dim,
+                    self.feature_size, embed_dim, *forward_dimensions, action_limit, fkey, action_dim,
                     activation=hidden_activation)
                 self.forward_target_network = ContinuousForwardNet(
-                    self.feature_size, embed_dim, hidden_dim, num_layers, action_limit, fkey, action_dim,
+                    self.feature_size, embed_dim, *forward_dimensions, action_limit, fkey, action_dim,
                     activation=hidden_activation)
             else:
                 self.forward_network = ForwardNet(
-                    self.feature_size, n_actions, embed_dim, hidden_dim, num_layers, fkey,
+                    self.feature_size, n_actions, embed_dim, *forward_dimensions, fkey,
                     activation=hidden_activation)
                 self.forward_target_network = ForwardNet(
-                    self.feature_size, n_actions, embed_dim, hidden_dim, num_layers, fkey,
+                    self.feature_size, n_actions, embed_dim, *forward_dimensions, fkey,
                     activation=hidden_activation)
             self.backward_network = BackwardNet(
-                self.feature_size, embed_dim, hidden_dim, num_layers, bkey, activation=hidden_activation)
+                self.feature_size, embed_dim, *backward_dimensions, bkey, activation=hidden_activation)
             self.backward_target_network = BackwardNet(
-                self.feature_size, embed_dim, hidden_dim, num_layers, bkey, activation=hidden_activation)
+                self.feature_size, embed_dim, *backward_dimensions, bkey, activation=hidden_activation)
             params = dict(f=self.forward_network.params, b=self.backward_network.params)
             zeros = jax.tree_util.tree_map(jnp.zeros_like, params)
             self.state = dict(params=params, target=params,

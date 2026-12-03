@@ -24,3 +24,6 @@ __pycache__/
 # Local interpreter and IDE configuration
 .venv/
 .idea/
+
+# Local clone of the pinned TD-JEPA reference
+/reference/td_jepa/

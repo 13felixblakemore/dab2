@@ -1,6 +1,6 @@
 {
     "dataset":  "antmaze-medium-navigate-v0",
-    "output_dir":  "results/dab/antmaze_medium_navigate_big",
+    "output_dir":  "results/dab/antmaze_medium_navigate_massive",
     "seed":  0,
     "device":  "cuda",
     "dataset_path":  null,

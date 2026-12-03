@@ -15,6 +15,7 @@ Install ogbench alongside the project requirements. Run from the project root:
 
 import argparse
 import csv
+import hashlib
 import json
 import sys
 from itertools import product
@@ -35,7 +36,8 @@ from matplotlib.patheffects import withStroke
 from choose_bottlenecks import add_peak_threshold_arguments, find_local_maxima
 from dab_first_hitting import compute_density_terms, evaluate_first_hitting, nanmean_no_warning
 from evaluate_ogbench_options import add_option_arguments, evaluate_options
-from fb_navigation.agents.forward_backward_jax import FBLearner, RadialBasisFunction2D
+from fb_navigation.agents.forward_backward_jax import RadialBasisFunction2D
+from fb_navigation.ogbench import OGBenchMazeFB, maze_geometry, normalize_ant_observations, save_checkpoint
 
 
 POINTMAZE_DATASETS = tuple(
@@ -73,7 +75,8 @@ def expand_json_configs(parser, argv):
         for key, value in config.items():
             if value is None and key in (
                 "dataset_path", "checkpoint", "peak_tolerance", "peak_margin", "option_temperature",
-                "actor_learning_rate",
+                "actor_learning_rate", "forward_hidden_dim", "forward_num_layers",
+                "backward_hidden_dim", "backward_num_layers",
             ):
                 continue
             if type(value) not in (str, int, float):
@@ -89,11 +92,6 @@ def buffer_capacity(value):
     if capacity < 1:
         raise argparse.ArgumentTypeError("expected 'dataset' or a positive integer")
     return capacity
-
-
-class OGBenchMazeFB(FBLearner):
-    def __init__(self, *args, continuous_action_box=True, **kwargs):
-        super().__init__(*args, continuous_action_box=continuous_action_box, **kwargs)
 
 
 PointMazeFB = OGBenchMazeFB
@@ -124,9 +122,18 @@ def arguments(argv=None):
                         help="Replay capacity or 'dataset' to keep every transition")
     parser.add_argument("--buffer-device", default="cpu", help="Device holding offline replay")
     parser.add_argument("--embed-dim", type=int, default=64)
-    parser.add_argument("--hidden-dim", type=int, default=128)
+    parser.add_argument("--hidden-dim", type=int, default=128,
+                        help="Shared fallback width for F and B (default: 128)")
     parser.add_argument("--num-layers", type=int, default=2,
-                        help="Additional hidden layers after the first")
+                        help="Shared fallback for additional hidden layers after the first (default: 2)")
+    parser.add_argument("--forward-hidden-dim", type=int,
+                        help="F hidden layer width (defaults to --hidden-dim)")
+    parser.add_argument("--forward-num-layers", type=int,
+                        help="F additional hidden layers after the first (defaults to --num-layers)")
+    parser.add_argument("--backward-hidden-dim", type=int,
+                        help="B hidden layer width (defaults to --hidden-dim)")
+    parser.add_argument("--backward-num-layers", type=int,
+                        help="B additional hidden layers after the first (defaults to --num-layers)")
     parser.add_argument("--activation", choices=("relu", "gelu"), default="relu",
                         help="Hidden-layer activation for FB training (default: relu)")
     parser.add_argument("--learning-rate", type=float, default=3e-4)
@@ -225,6 +232,14 @@ def arguments(argv=None):
         parser.error("Actor search radius must be in (0, 2]")
     if args.num_layers < 0 or args.continuous_action_samples < 2:
         parser.error("Layer count must be nonnegative and action candidates must number at least 2")
+    for option, value, minimum in (
+        ("--forward-hidden-dim", args.forward_hidden_dim, 1),
+        ("--forward-num-layers", args.forward_num_layers, 0),
+        ("--backward-hidden-dim", args.backward_hidden_dim, 1),
+        ("--backward-num-layers", args.backward_num_layers, 0),
+    ):
+        if value is not None and value < minimum:
+            parser.error(f"{option} must be an integer >= {minimum}")
     if args.grid_size < 2 or args.rbf_grid < 0 or args.rbf_grid == 1:
         parser.error("Grid size must be at least 2 and RBF grid must be 0 or at least 2")
     if not (0 <= args.seed < 2**32 and 0 < args.discount < 1 and 0 <= args.min_coverage <= 1):
@@ -243,31 +258,6 @@ def arguments(argv=None):
         if not np.isfinite(value) or value < 0:
             parser.error(f"--{name.replace('_', '-')} must be finite and nonnegative")
     return args
-
-
-def maze_geometry(env, grid_size, *, pointmaze=True):
-    """Get a free-space grid in native OGBench units and the FB input transform."""
-    layout = env.maze_map
-    cell_size = env.ij_to_xy((0, 1))[0] - env.ij_to_xy((0, 0))[0]
-    floor = np.asarray([env.ij_to_xy(ij) for ij in np.argwhere(layout == 0)])
-    lower = floor.min(axis=0) - cell_size / 2
-    upper = floor.max(axis=0) + cell_size / 2
-    origin = (upper + lower) / 2
-    scale = float((upper - lower).max() / 2)
-    steps = np.maximum(2, np.rint((upper - lower) * grid_size / (2 * scale)).astype(int))
-    x_edges, y_edges = [np.linspace(lo, hi, count + 1) for lo, hi, count in zip(lower, upper, steps)]
-    x, y = np.meshgrid((x_edges[1:] + x_edges[:-1]) / 2, (y_edges[1:] + y_edges[:-1]) / 2)
-    xy = np.stack((x, y), axis=-1)
-
-    # AntMaze candidates come from full replay states with real poses. Its
-    # projection grid only excludes wall interiors, without a fixed body radius.
-    radius = env.model.geom("pointbody").size[0] if pointmaze else 0.0
-    free = np.ones(x.shape, dtype=bool)
-    for row, col in np.argwhere(layout == 1):
-        wall = env.model.geom(f"block_{row}_{col}")
-        delta = np.maximum(np.abs(xy - wall.pos[:2]) - wall.size[:2], 0)
-        free &= np.sum(delta**2, axis=-1) > radius**2
-    return x, y, free, origin, scale, (lower, upper)
 
 
 def cached_dataset_path(dataset, directory, base_url):
@@ -296,24 +286,6 @@ def validate_dataset(dataset, obs_dim, action_dim, action_limit):
         raise ValueError("Dataset actions exceed the maze action bounds")
 
 
-def normalize_ant_observations(observations, metadata):
-    normalized = observations.astype(np.float32, copy=True)
-    normalized[:, :2] -= np.asarray(metadata["observation_origin"], dtype=np.float32)
-    normalized[:, :2] /= metadata["observation_scale"]
-    normalized[:, 2:] -= np.asarray(metadata["proprioception_mean"], dtype=np.float32)
-    normalized[:, 2:] /= np.asarray(metadata["proprioception_scale"], dtype=np.float32)
-    return normalized
-
-
-def save_checkpoint(learner, path):
-    temporary = path.with_suffix(".pkl.tmp")
-    try:
-        learner.save(temporary)
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
-
-
 def train(args, dataset, action_limit, origin, scale, bounds, metadata):
     obs, next_obs, actions = (dataset[key] for key in ("observations", "next_observations", "actions"))
     antmaze = args.dataset in ANTMAZE_DATASETS
@@ -337,6 +309,8 @@ def train(args, dataset, action_limit, origin, scale, bounds, metadata):
         device=args.device, buffer_device=args.buffer_device,
         buffer_size=capacity,
         seed=args.seed, batch_size=args.batch_size, hidden_dim=args.hidden_dim, num_layers=args.num_layers,
+        forward_hidden_dim=args.forward_hidden_dim, forward_num_layers=args.forward_num_layers,
+        backward_hidden_dim=args.backward_hidden_dim, backward_num_layers=args.backward_num_layers,
         learning_rate=args.learning_rate, adam_beta1=args.adam_beta1, adam_beta2=args.adam_beta2,
         lr_schedule=args.lr_schedule, lr_warmup_steps=args.lr_warmup_steps, lr_end_factor=args.lr_end_factor,
         lr_schedule_steps=args.updates if args.lr_schedule == "cosine" else None,
@@ -483,7 +457,7 @@ def project_ant_hits(hits, cells, shape):
     return divide(score_sums, stable_counts), divide(stable_counts, trials), divide(plausible_counts, trials), counts
 
 
-def analyze(args, learner, x, y, free, origin, scale, observations=None):
+def analyze(args, learner, x, y, free, origin, scale, observations=None, *, replay_source=None):
     rng = np.random.default_rng(args.seed)
     sampling = {}
     if observations is None:
@@ -531,13 +505,15 @@ def analyze(args, learner, x, y, free, origin, scale, observations=None):
     peaks.sort(key=lambda rc: dab[rc], reverse=True)
 
     output = args.output_dir
-    np.savez_compressed(
-        output / "first_hitting_results.npz",
+    results = dict(
         X=x, Y=y, valid_mask=free.ravel(), mean_clipped=dab[free],
         coverage=coverage, plausible_coverage=plausible_coverage,
         starts=xy[starts], goals=xy[goals], maxima=np.asarray(peaks, dtype=int).reshape(-1, 2),
         **sampling,
     )
+    if replay_source is not None:
+        results.update(replay_source)
+    np.savez_compressed(output / "first_hitting_results.npz", **results)
     with (output / f"bottlenecks_k{args.k}.csv").open("w", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow(("rank", "row", "col", "x", "y", "dab", "stable_coverage", "plausible_coverage"))
@@ -553,6 +529,7 @@ def analyze(args, learner, x, y, free, origin, scale, observations=None):
                             densities[0][examples], xy[starts[examples]], xy[goals[examples]], cells)
     print(f"Found {len(peaks)} peaks at k={args.k}. Mean stable pair coverage: {np.nanmean(coverage[free]):.1%}",
           flush=True)
+    return results
 
 
 def main():
@@ -585,10 +562,17 @@ def main():
     if any(args.output_dir.iterdir()):
         raise SystemExit(f"Output directory must be empty: {args.output_dir}")
     dataset = None
+    replay_source = {}
     if antmaze or not args.checkpoint:
         path = args.dataset_path or cached_dataset_path(args.dataset, args.dataset_dir, DATASET_URL)
         dataset = load_dataset(str(path))
         validate_dataset(dataset, obs_dim, action_dim, action_limit)
+        if antmaze:
+            with path.open("rb") as stream:
+                replay_source = {
+                    "replay_path": str(path.resolve()),
+                    "replay_sha256": hashlib.file_digest(stream, "sha256").hexdigest(),
+                }
     if args.checkpoint:
         learner = OGBenchMazeFB.from_checkpoint(args.checkpoint, device=args.device)
         saved = learner.environment_config or {}
@@ -612,18 +596,19 @@ def main():
     settings = {
         "arguments": {name: str(value) if isinstance(value, Path) else value for name, value in vars(args).items()},
         "environment": learner.environment_config, "learner": learner.config, "features": features,
+        **replay_source,
     }
     (args.output_dir / "config.json").write_text(json.dumps(settings, indent=2), encoding="utf-8")
     with jax.default_device(learner.device):
         observations = dataset["observations"] if antmaze else None
-        analyze(args, learner, x, y, free, origin, scale, observations)
+        dab_results = analyze(args, learner, x, y, free, origin, scale, observations, replay_source=replay_source)
         if args.option_starts:
             def normalize(states):
                 if antmaze:
                     return normalize_ant_observations(states, learner.environment_config)
                 return ((states - origin) / scale).astype(np.float32)
 
-            evaluate_options(args, learner, observations, normalize)
+            evaluate_options(args, learner, observations, normalize, dab_results=dab_results)
     print(f"Saved results in {args.output_dir.resolve()}", flush=True)
 
 

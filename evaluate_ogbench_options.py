@@ -132,9 +132,12 @@ def rollout_options(args, learner, starts, goals, goal_states, normalize, policy
         np.random.set_state(random_state)
 
 
-def evaluate_options(args, learner, observations, normalize):
-    with np.load(args.output_dir / "first_hitting_results.npz") as archive:
-        starts, goals, goal_states, scores = option_targets(archive, observations, args.option_starts)
+def evaluate_options(args, learner, observations, normalize, *, dab_results=None):
+    if dab_results is None:
+        with np.load(args.output_dir / "first_hitting_results.npz") as archive:
+            starts, goals, goal_states, scores = option_targets(archive, observations, args.option_starts)
+    else:
+        starts, goals, goal_states, scores = option_targets(dab_results, observations, args.option_starts)
     requested_policy = ("actor" if getattr(learner, "use_actor", False)
                         else getattr(args, "option_policy", "epsilon-greedy"))
     if requested_policy == "actor" and learner.actor_search_steps:
