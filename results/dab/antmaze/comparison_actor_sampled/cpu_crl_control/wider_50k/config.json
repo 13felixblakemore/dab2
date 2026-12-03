@@ -1,0 +1,16 @@
+{
+  "dataset": "C:\\Users\\13fel\\AppData\\Local\\Temp\\dab2-ogbench-data\\antmaze-medium-navigate-v0.npz",
+  "output": "results\\dab\\antmaze\\comparison_actor_sampled\\cpu_crl_control\\wider_50k",
+  "matched": "results\\dab\\antmaze\\comparison_actor_sampled\\action_search_diagnostics\\rollouts_500000_actor.npz",
+  "updates": 50000,
+  "width": 128,
+  "embed_dim": 64,
+  "batch_size": 128,
+  "chunk": 100,
+  "episodes": 5,
+  "discount": 0.99,
+  "learning_rate": 0.0003,
+  "alpha": 0.1,
+  "seed": 0,
+  "actor_checkpoint": null
+}

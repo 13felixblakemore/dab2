@@ -99,7 +99,8 @@ def compute_density_terms(learner, states, b_states, u, v, z, policy, temperatur
                           *, proposal_sets=4):
     """Return all six density terms for the same policy pi_{z_i}.
 
-    u, v: (G, 2); z: (G, D); states: (S, 2); b_states: (S, D)
+    u, v: (G, obs_dim); z: (G, D); states: (S, obs_dim); b_states: (S, D).
+    z conditions the policy. The destination v is represented by B(v).
     Returns: m_us (G,S), m_vs (G,S), m_uv (G,), m_vv (G,),
              m_ss (G,S), m_sv (G,S).
     """
@@ -150,10 +151,11 @@ def compute_density_terms(learner, states, b_states, u, v, z, policy, temperatur
         # Each *destination* B(y) is evaluated under the same pi_v.
         m_us = f_u @ b_states.T  # (G, S)
         m_vs = f_v @ b_states.T  # (G, S)
-        m_uv = jnp.einsum("gd,gd->g", f_u, z_chunk)  # (G,)
-        m_vv = jnp.einsum("gd,gd->g", f_v, z_chunk)  # (G,)
+        b_v = learner.embed_B(v_chunk)
+        m_uv = jnp.einsum("gd,gd->g", f_u, b_v)  # (G,)
+        m_vv = jnp.einsum("gd,gd->g", f_v, b_v)  # (G,)
         m_ss = jnp.einsum("gsd,sd->gs", f_s, b_states)  # (G, S)
-        m_sv = jnp.einsum("gsd,gd->gs", f_s, z_chunk)  # (G, S)
+        m_sv = jnp.einsum("gsd,gd->gs", f_s, b_v)  # (G, S)
         return m_us, m_vs, m_uv, m_vv, m_ss, m_sv
 
     chunks = [[] for _ in range(6)]

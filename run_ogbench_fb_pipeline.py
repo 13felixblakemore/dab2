@@ -188,6 +188,8 @@ def arguments(argv=None):
                         help="Tolerance around [0, 1] for diagnostic plausibility")
     parser.add_argument("--min-coverage", type=float, default=0.5,
                         help="Minimum fraction of numerically stable pairs required at a peak")
+    parser.add_argument("--min-plausible-coverage", type=float, default=0.0,
+                        help="Minimum fraction of plausible pairs required at a peak")
     parser.add_argument("--k", type=int, default=5,
                         help="Local maximum neighborhood radius in grid cells")
     add_peak_threshold_arguments(parser)
@@ -227,6 +229,8 @@ def arguments(argv=None):
         parser.error("Grid size must be at least 2 and RBF grid must be 0 or at least 2")
     if not (0 <= args.seed < 2**32 and 0 < args.discount < 1 and 0 <= args.min_coverage <= 1):
         parser.error("Seed must be uint32, discount in (0, 1), and minimum coverage in [0, 1]")
+    if not 0 <= args.min_plausible_coverage <= 1:
+        parser.error("--min-plausible-coverage must be in [0, 1]")
     if not (0 <= args.zero_z_p <= 1 and 0 <= args.polyak_coef <= 1
             and 0 <= args.adam_beta1 < 1 and 0 <= args.adam_beta2 < 1):
         parser.error("Zero-task probability and Polyak coefficient must be in [0, 1], Adam betas in [0, 1)")
@@ -421,7 +425,7 @@ def sample_pairs(rng, size, pairs):
 def plot_successor_measures(path, x, y, free, measures, starts, goals, cells):
     """Plot the learned successor density from a start under each goal policy."""
     fig, axes = plt.subplots(2, 4, figsize=(15, 8), layout="constrained")
-    fig.suptitle("Learned successor measures")
+    fig.suptitle("Learned successor density relative to the state reference")
     for ax, measure, start, goal in zip(axes.flat, measures, starts, goals):
         # AntMaze can have several sampled full states at the same xy cell.
         finite = np.isfinite(measure)
@@ -520,7 +524,7 @@ def analyze(args, learner, x, y, free, origin, scale, observations=None):
     else:
         dab, coverage, plausible_coverage, counts = project_ant_hits(hits, cells, x.shape)
         sampling["candidate_counts"] = counts.reshape(x.shape)
-    eligible = free & (coverage >= args.min_coverage)
+    eligible = free & (coverage >= args.min_coverage) & (plausible_coverage >= args.min_plausible_coverage)
     peaks = find_local_maxima(
         dab, eligible, k=args.k, peak_tolerance=args.peak_tolerance, peak_margin=args.peak_margin,
     )

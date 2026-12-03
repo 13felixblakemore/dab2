@@ -288,6 +288,10 @@ class ContinuousActorTests(unittest.TestCase):
             terms = compute_density_terms(model, obs, b_states, starts, goals, tasks, "actor", None, 2)
             f_starts = model.embed_F(starts, tasks, model.act(starts, tasks, target_network=True))
             np.testing.assert_allclose(terms[0], f_starts @ b_states.T, atol=1e-6)
+            other_tasks = -2 * tasks
+            terms = compute_density_terms(model, obs, b_states, starts, goals, other_tasks, "actor", None, 2)
+            f_starts = model.embed_F(starts, other_tasks, model.act(starts, other_tasks, target_network=True))
+            np.testing.assert_allclose(terms[2], np.sum(f_starts * tasks, axis=-1), atol=1e-6)
             self.assertTrue(np.isfinite(model.export_sr(obs)).all())
 
         with tempfile.TemporaryDirectory() as output:
